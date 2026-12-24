@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kvlens"
+version = "0.1.0"
+description = "Zero-dependency OpenAI-compatible streaming benchmark CLI for KVLens calibration."
+readme = {text = "KVLens streaming benchmark CLI. Run `kvlens-bench --help` for options.", content-type = "text/plain"}
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [{name = "KVLens contributors"}]
+keywords = ["llm", "benchmark", "vllm", "sglang", "ttft", "tpot", "kv-cache"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+]
+dependencies = []
+
+[project.scripts]
+kvlens = "kvlens.cli:main"
+kvlens-bench = "kvlens.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

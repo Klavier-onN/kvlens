@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.hallmark/
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.DS_Store
+kvlens-results*.json
+kvlens-results*.html
+kvlens-results*.md
+kvlens-report*.html
