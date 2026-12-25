@@ -414,7 +414,6 @@ export class InferenceSimulator {
   }
 
   private emitArrivalsUpTo(t: number): void {
-    this.ensureScheduleUntil(t + 2000);
     while (
       this.arrivalHead < this.futureArrivals.length &&
       this.futureArrivals[this.arrivalHead].arrivalMs <= t
@@ -625,6 +624,8 @@ export class InferenceSimulator {
   advanceBy(durationMs: number): void {
     if (durationMs <= 0) return;
     const targetEnd = this.simTimeMs + durationMs;
+    // Pre-schedule all arrivals in [simTimeMs, targetEnd] so idle fast-forward only jumps to real events.
+    this.ensureScheduleUntil(targetEnd);
     let steps = 0;
     const maxSteps = 60000;
 
@@ -839,8 +840,8 @@ export class InferenceSimulator {
     );
 
     const safeStepMs = Math.max(0.5, stepMs);
-    const startMs = this.simTimeMs;
-    this.simTimeMs += safeStepMs;
+    // advanceBy advances simTimeMs by the returned duration; use endMs for this iteration's events.
+    const endMs = this.simTimeMs + safeStepMs;
 
     // Emit tokens at end of iteration.
     const completedNow: SimRequest[] = [];
@@ -849,13 +850,13 @@ export class InferenceSimulator {
       req.tokensGeneratedTotal += 1;
 
       if (req.firstTokenMs === null) {
-        req.firstTokenMs = this.simTimeMs;
-        this.ttftRing.push(this.simTimeMs, req.firstTokenMs - req.arrivalMs);
+        req.firstTokenMs = endMs;
+        this.ttftRing.push(endMs, req.firstTokenMs - req.arrivalMs);
       } else if (req.lastTokenMs !== null) {
-        this.itlRing.push(this.simTimeMs, this.simTimeMs - req.lastTokenMs);
+        this.itlRing.push(endMs, endMs - req.lastTokenMs);
       }
-      req.lastTokenMs = this.simTimeMs;
-      this.tokenRing.push(this.simTimeMs, 1);
+      req.lastTokenMs = endMs;
+      this.tokenRing.push(endMs, 1);
 
       if (
         req.tokensGeneratedTotal >= req.maxOutputTokens ||
@@ -887,11 +888,6 @@ export class InferenceSimulator {
       }
     }
 
-    if (this.running.length === 0 && prefillTokensTotal === 0 && emitters.length === 0) {
-      // Pure idle step (should be rare due to idle fast-forward).
-      const idleJump = Math.max(0, Math.min(targetIdleAdvance(startMs, cfg), safeStepMs));
-      return Math.max(idleJump, 1);
-    }
     return safeStepMs;
   }
 
@@ -1064,6 +1060,3 @@ export class InferenceSimulator {
   }
 }
 
-function targetIdleAdvance(_startMs: number, _cfg: SimulatorConfig): number {
-  return 10;
-}

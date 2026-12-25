@@ -168,6 +168,58 @@ describe('deployment planner and launch commands', () => {
 });
 
 describe('continuous batching simulator', () => {
+  it('advances simulation time once per forward pass and matches single-stream ITL physics', () => {
+    const hw = makeHw();
+    const sim = new InferenceSimulator(
+      makeSimConfig({
+        hardware: hw,
+        tp: 1,
+        arrivalRate: 0.25,
+        avgInputTokens: 128,
+        avgOutputTokens: 32,
+        sharedPrefixTokens: 0,
+        templates: 1,
+      }),
+    );
+    sim.advanceBy(60000);
+    const snap = sim.getSnapshot();
+    expect(snap.simTimeMs).toBeGreaterThanOrEqual(60000);
+    expect(snap.simTimeMs).toBeLessThan(60100);
+    expect(snap.completedCount).toBeGreaterThan(8);
+
+    const expectedStepMs = estimateDecodeStepMs(hw.model, hw.gpu, hw.quant, hw, 1, 1, 140);
+    expect(snap.tpotMeanMs).toBeGreaterThan(expectedStepMs * 0.8);
+    expect(snap.tpotMeanMs).toBeLessThan(expectedStepMs * 1.25);
+
+    const a = new InferenceSimulator(makeSimConfig({ arrivalRate: 50 }));
+    for (let i = 0; i < 20; i += 1) {
+      const before = a.getSnapshot().simTimeMs;
+      a.advanceBy(250);
+      const after = a.getSnapshot().simTimeMs;
+      expect(after).toBeGreaterThan(before);
+      expect(after - before).toBeGreaterThanOrEqual(250 - 1e-6);
+      expect(after - before).toBeLessThan(350);
+    }
+  });
+
+  it('produces chunk-size independent arrivals for sparse Poisson and burst traffic', () => {
+    for (const trafficPattern of ['poisson', 'burst'] as const) {
+      const cfg = makeSimConfig({ trafficPattern, arrivalRate: 0.3 });
+      const coarse = new InferenceSimulator(cfg);
+      const fine = new InferenceSimulator(cfg);
+      coarse.advanceBy(60000);
+      for (let t = 0; t < 60000; t += 500) {
+        fine.advanceBy(500);
+      }
+      const a = coarse.getSnapshot();
+      const b = fine.getSnapshot();
+      expect(Math.abs(a.simTimeMs - 60000)).toBeLessThan(1e-6);
+      expect(a.completedCount).toBe(b.completedCount);
+      expect(a.completedCount).toBeGreaterThan(5);
+      expect(a.droppedArrivals).toBe(b.droppedArrivals);
+    }
+  });
+
   it('is deterministic for a fixed seed', () => {
     const a = new InferenceSimulator(makeSimConfig());
     const b = new InferenceSimulator(makeSimConfig());

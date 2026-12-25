@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kvlens"
-version = "0.2.0"
+version = "0.2.1"
 description = "Zero-dependency OpenAI-compatible streaming benchmark CLI for KVLens calibration (closed-loop concurrency and open-loop --qps Poisson load)."
 readme = {text = "KVLens streaming benchmark CLI. Run `kvlens-bench --help` for options.", content-type = "text/plain"}
 requires-python = ">=3.9"

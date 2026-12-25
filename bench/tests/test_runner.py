@@ -149,8 +149,10 @@ class RunnerTests(unittest.TestCase):
         cls.server.server_close()
         cls.thread.join(timeout=2)
 
-    def test_version_is_0_2_0(self) -> None:
-        self.assertEqual(__version__, "0.2.0")
+    def test_version_matches_pyproject(self) -> None:
+        pyproject = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+        declared = next(line.split("=", 1)[1].strip().strip('"') for line in pyproject.splitlines() if line.startswith("version = "))
+        self.assertEqual(__version__, declared)
 
     def test_url_resolution_and_redaction(self) -> None:
         self.assertEqual(resolve_chat_completions_url("http://x:8000"), "http://x:8000/v1/chat/completions")
@@ -337,7 +339,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(report["schema"], "kvlens.benchmark/v2")
         self.assertIn("ttftFirstMs", report["metadata"]["methodology"])
         self.assertIn("Poisson", report["metadata"]["methodology"])
-        self.assertEqual(report["metadata"]["kvlensVersion"], "0.2.0")
+        self.assertEqual(report["metadata"]["kvlensVersion"], __version__)
 
         html_doc = render_html_report(report)
         self.assertIn("&lt;script&gt;", html_doc)

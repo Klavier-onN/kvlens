@@ -4,7 +4,7 @@
 
 [![Deploy to GitHub Pages](https://github.com/Klavier-onN/kvlens/actions/workflows/deploy-pages.yml/badge.svg)](https://github.com/Klavier-onN/kvlens/actions/workflows/deploy-pages.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-brightgreen)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.2.0-blue)](https://github.com/Klavier-onN/kvlens/releases)
+[![Version](https://img.shields.io/badge/version-0.2.1-blue)](https://github.com/Klavier-onN/kvlens/releases)
 
 **[Try it live](https://klavier-onn.github.io/kvlens/)**: no install, no backend, runs entirely in your browser.
 
@@ -62,7 +62,7 @@ PYTHONPATH=bench/src python3 -m kvlens \
   --out kvlens-openloop.json
 ```
 
-Or install the package (`pip install ./bench`, version `0.2.0`) and run `kvlens-bench` or `kvlens`. Both stream requests, ignore SSE keep-alive comments, measure TTFT / ITL / TPOT percentiles, and write `kvlens-results.json` plus a self-contained offline HTML report (`--no-html` to skip HTML, `--md` for Markdown).
+Or install the package (`pip install ./bench`, version `0.2.1`) and run `kvlens-bench` or `kvlens`. Both stream requests, ignore SSE keep-alive comments, measure TTFT / ITL / TPOT percentiles, and write `kvlens-results.json` plus a self-contained offline HTML report (`--no-html` to skip HTML, `--md` for Markdown).
 
 ## Report schema v2 and reasoning TTFT
 
