@@ -1,13 +1,27 @@
 import { useMemo, useState } from 'react';
 import { findGpu, findModel, findQuant } from '../data/hardware';
+import { EXAMPLE_REPORTS } from '../data/exampleReports';
+import type { ExampleReportEntry } from '../data/exampleReports';
 import {
   calibrateHardwareFromBenchmark,
   comparePredictionToBenchmark,
   createSyntheticBenchmark,
+  getLevelMode,
   parseBenchmarkReport,
 } from '../engine/benchmark';
+import {
+  createCalibrationProfile,
+  findCalibrationProfile,
+} from '../engine/calibrationProfile';
 import { DEFAULT_BW_EFFICIENCY, DEFAULT_MFU } from '../engine/defaults';
-import type { BenchmarkReport, BenchLevelResult, HardwareConfig } from '../engine/types';
+import type {
+  BenchMode,
+  BenchmarkReport,
+  BenchLevelResult,
+  CalibrationProfile,
+  CalibrationProfilesMap,
+  HardwareConfig,
+} from '../engine/types';
 import { useI18n } from '../i18n';
 import { LineChart } from '../components/Charts';
 import {
@@ -18,10 +32,7 @@ import {
   TextInputField,
 } from '../components/Controls';
 
-type LevelRow = BenchLevelResult & {
-  topErrors?: { message: string; count: number }[];
-  avgPromptTokensMeasured?: number;
-};
+type LevelRow = BenchLevelResult;
 
 function shq(value: string): string {
   if (!value) return "''";
@@ -36,7 +47,7 @@ function guessTpFromNote(note?: string, model?: string): number {
     const n = Number(tpMatch[1]);
     if (n >= 1 && n <= 64) return n;
   }
-  const multiMatch = /(\d+)\s*[x×]\s*(?:L40S|L40|H100|H200|A100|A800|H800|H20|4090|3090)/i.exec(text);
+  const multiMatch = /(\d+)\s*[x×]\s*(?:L40S|L40|H100|H200|A100|A800|H800|H20|B200|4090|5090|MI300X)/i.exec(text);
   if (multiMatch) {
     const n = Number(multiMatch[1]);
     if (n >= 1 && n <= 64) return n;
@@ -55,20 +66,24 @@ export function BenchmarkView({
   hw,
   onHwChange,
   onResetCalibration,
-  onCalibrationApplied,
+  onSaveCalibrationProfile,
+  calibrationProfiles,
   onGoPlanner,
 }: {
   hw: HardwareConfig;
   onHwChange: (next: HardwareConfig) => void;
-  onResetCalibration: () => void;
-  onCalibrationApplied: () => void;
-  onGoPlanner: () => void;
+  onResetCalibration: (fingerprint?: string) => void;
+  onSaveCalibrationProfile: (profile: CalibrationProfile) => void;
+  calibrationProfiles: CalibrationProfilesMap;
+  onGoPlanner: (tp: number) => void;
 }) {
   const { t } = useI18n();
 
   const [url, setUrl] = useState('http://127.0.0.1:8000/v1');
   const [modelName, setModelName] = useState(hw.model.hfRepo);
+  const [loadMode, setLoadMode] = useState<BenchMode>('closed-loop');
   const [concurrency, setConcurrency] = useState('1,4,8,16,32,64');
+  const [qpsLevels, setQpsLevels] = useState('2,5,10,20');
   const [requests, setRequests] = useState('64');
   const [inputTokens, setInputTokens] = useState('1024');
   const [outputTokens, setOutputTokens] = useState('256');
@@ -80,17 +95,13 @@ export function BenchmarkView({
   const [benchTp, setBenchTp] = useState(2);
   const [calBaseline, setCalBaseline] = useState<HardwareConfig>(hw);
   const [calMode, setCalMode] = useState<'before' | 'after'>('after');
-  const [appliedSnapshot, setAppliedSnapshot] = useState<{ bw: number; mfu: number } | null>(null);
+  const [ttftMetric, setTtftMetric] = useState<'first' | 'answer'>('first');
+  const [appliedFp, setAppliedFp] = useState<string | null>(null);
+  const [selectedExampleId, setSelectedExampleId] = useState('');
   const [parseError, setParseError] = useState<string | null>(null);
   const [isReading, setIsReading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-
-  const onApplyCalibration = (nextHw: HardwareConfig) => {
-    onHwChange(nextHw);
-    setAppliedSnapshot({ bw: nextHw.bwEfficiency, mfu: nextHw.mfu });
-    onCalibrationApplied();
-  };
 
   const cliCommand = useMemo(() => {
     const prog =
@@ -99,19 +110,25 @@ export function BenchmarkView({
         : ['kvlens-bench'];
     const args: [string, string][] = [
       ['--url', url.trim() || 'http://127.0.0.1:8000/v1'],
-      ['--model', modelName.trim() || hw.model.hfRepo],
-      ['--concurrency', concurrency.trim() || '1,4,8,16,32,64'],
+      ['--model', modelName.trim() || hw.model.hfRepo || 'kvlens-model'],
+    ];
+    if (loadMode === 'open-loop') {
+      args.push(['--qps', qpsLevels.trim() || '2,5,10,20']);
+    } else {
+      args.push(['--concurrency', concurrency.trim() || '1,4,8,16,32,64']);
+    }
+    args.push(
       ['--requests', String(Math.max(1, Number(requests) || 64))],
       ['--input-tokens', String(Math.max(16, Number(inputTokens) || 1024))],
       ['--output-tokens', String(Math.max(1, Number(outputTokens) || 256))],
-    ];
+    );
     const p = Number(prefixTokens);
     if (Number.isFinite(p) && p > 0) args.push(['--shared-prefix-tokens', String(Math.round(p))]);
     if (hwNote.trim()) args.push(['--hardware-note', hwNote.trim()]);
     args.push(['--out', 'kvlens-results.json']);
     const parts = [...prog, ...args.map(([k, v]) => `${k} ${shq(v)}`)];
     return parts.join(' \\\n  ');
-  }, [cliMode, url, modelName, concurrency, requests, inputTokens, outputTokens, prefixTokens, hwNote, hw.model.hfRepo]);
+  }, [cliMode, url, modelName, loadMode, qpsLevels, concurrency, requests, inputTokens, outputTokens, prefixTokens, hwNote, hw.model.hfRepo]);
 
   const acceptReport = (parsed: BenchmarkReport, targetOverride?: HardwareConfig) => {
     const baseHw = targetOverride ?? hw;
@@ -119,8 +136,15 @@ export function BenchmarkView({
     setParseError(null);
     setBenchTp(guessTpFromNote(parsed.hardwareNote, parsed.model));
     setCalBaseline(baseHw);
-    setAppliedSnapshot(null);
+    setAppliedFp(null);
     setCalMode('after');
+    setTtftMetric('first');
+    setNotice(null);
+    if (parsed.model) setModelName(parsed.model);
+    const inferredMode =
+      parsed.config.mode ??
+      getLevelMode(parsed.levels[0], parsed);
+    setLoadMode(inferredMode);
   };
 
   const handleFile = async (file: File | undefined) => {
@@ -128,6 +152,7 @@ export function BenchmarkView({
     setIsReading(true);
     setParseError(null);
     setNotice(null);
+    setSelectedExampleId('');
     try {
       const text = await file.text();
       const json: unknown = JSON.parse(text);
@@ -155,7 +180,30 @@ export function BenchmarkView({
     onHwChange(matchedHw);
     acceptReport(sample, matchedHw);
     setBenchTp(2);
+    setSelectedExampleId('');
     setNotice(t('bench.sampleApplied'));
+  };
+
+  const loadExample = (entry: ExampleReportEntry) => {
+    const model = findModel(entry.modelId);
+    const matchedHw: HardwareConfig = {
+      ...hw,
+      model,
+      gpu: findGpu(entry.gpuId),
+      quant: findQuant(entry.quantId),
+      kvBytes: entry.kvBytes,
+      maxModelLen: Math.min(
+        Math.max(16384, entry.report.config.inputTokens + entry.report.config.outputTokens),
+        model.maxContext,
+      ),
+      bwEfficiency: DEFAULT_BW_EFFICIENCY,
+      mfu: DEFAULT_MFU,
+    };
+    onHwChange(matchedHw);
+    acceptReport(entry.report, matchedHw);
+    setBenchTp(entry.tp);
+    setSelectedExampleId(entry.id);
+    setNotice(t('bench.exampleApplied'));
   };
 
   const calResult = useMemo(
@@ -177,9 +225,21 @@ export function BenchmarkView({
   );
 
   const activePoints = calMode === 'after' ? afterPoints : beforePoints;
-  const concX = report ? report.levels.map((l) => l.concurrency) : [];
-  const measuredTpot = report ? report.levels.map((l) => l.tpotMs.p50) : [];
-  const measuredTtft = report ? report.levels.map((l) => l.ttftMs.p50) : [];
+  const reportMode: BenchMode =
+    activePoints[0]?.mode ?? report?.config.mode ?? (report ? getLevelMode(report.levels[0], report) : 'closed-loop');
+  const isOpenLoop = reportMode === 'open-loop';
+  const hasReasoningSplit = Boolean(
+    report && report.levels.some((l) => l.ttftFirstMs !== undefined),
+  );
+
+  const loadX = activePoints.map((p) => p.load);
+  const measuredTpot = activePoints.map((p) => p.measuredTpotMs);
+  const ttftMeasuredValues = activePoints.map((p) =>
+    hasReasoningSplit && ttftMetric === 'answer' ? p.measuredTtftP50Ms : p.measuredTtftFirstP50Ms,
+  );
+  const ttftPredictedValues = activePoints.map((p) =>
+    hasReasoningSplit && ttftMetric === 'answer' ? p.predictedTtftP50Ms : p.predictedTtftFirstP50Ms,
+  );
 
   const tpotBias =
     activePoints.length > 0
@@ -192,17 +252,26 @@ export function BenchmarkView({
   const ttftBias =
     activePoints.length > 0
       ? medianAbsPctBias(
-          activePoints.map((p) =>
-            p.measuredTtftP50Ms > 0
-              ? (p.predictedTtftP50Ms / p.measuredTtftP50Ms - 1) * 100
-              : 0,
+          ttftMeasuredValues.map((m, i) =>
+            m > 0 ? (ttftPredictedValues[i] / m - 1) * 100 : 0,
           ),
         )
       : 0;
 
-  const levelRows: LevelRow[] = report ? (report.levels as LevelRow[]) : [];
+  const levelRows: LevelRow[] = report ? report.levels : [];
   const hasTopErrors = levelRows.some((l) => (l.topErrors?.length ?? 0) > 0);
   const signFmt = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
+  const existingProfile = report
+    ? findCalibrationProfile(calibrationProfiles, calBaseline, benchTp)
+    : undefined;
+
+  const ttftChartTitle = !hasReasoningSplit
+    ? t('bench.chart.ttft')
+    : ttftMetric === 'answer'
+      ? t('bench.chart.ttftAnswer')
+      : t('bench.chart.ttftFirst');
+
+  const loadColumnLabel = isOpenLoop ? t('bench.col.loadQps') : t('bench.col.conc');
 
   return (
     <div className="view-stack">
@@ -228,7 +297,18 @@ export function BenchmarkView({
             />
           </div>
           <p className="muted-note table-note">{t('bench.cliLede')}</p>
-          <div className="form-grid">
+          <div className="top-space">
+            <SegmentedControl
+              label={t('bench.loadModeLabel')}
+              value={loadMode}
+              options={[
+                { value: 'closed-loop', label: t('bench.loadMode.closed') },
+                { value: 'open-loop', label: t('bench.loadMode.open') },
+              ]}
+              onChange={(v) => setLoadMode(v as BenchMode)}
+            />
+          </div>
+          <div className="form-grid top-space">
             <TextInputField
               label={t('bench.url')}
               type="url"
@@ -241,11 +321,21 @@ export function BenchmarkView({
               value={modelName}
               onChange={setModelName}
             />
-            <TextInputField
-              label={t('bench.concurrency')}
-              value={concurrency}
-              onChange={setConcurrency}
-            />
+            {loadMode === 'open-loop' ? (
+              <TextInputField
+                label={t('bench.qpsLevels')}
+                value={qpsLevels}
+                hint={t('bench.qpsHint')}
+                onChange={setQpsLevels}
+              />
+            ) : (
+              <TextInputField
+                label={t('bench.concurrency')}
+                value={concurrency}
+                hint={t('bench.axisClosedNote')}
+                onChange={setConcurrency}
+              />
+            )}
             <TextInputField
               label={t('bench.requests')}
               type="number"
@@ -331,7 +421,8 @@ export function BenchmarkView({
                     setReport(null);
                     setParseError(null);
                     setNotice(null);
-                    setAppliedSnapshot(null);
+                    setAppliedFp(null);
+                    setSelectedExampleId('');
                   }}
                 >
                   {t('common.clear')}
@@ -339,7 +430,25 @@ export function BenchmarkView({
               ) : null}
             </div>
           </div>
-          <p className="muted-note top-space-sm">{t('bench.sampleNote')}</p>
+
+          <div className="example-picker-block">
+            <SelectField
+              label={t('bench.examplesLabel')}
+              value={selectedExampleId}
+              options={[
+                { value: '', label: t('bench.examplesPlaceholder') },
+                ...EXAMPLE_REPORTS.map((entry) => ({
+                  value: entry.id,
+                  label: t(`bench.example.${entry.id}`),
+                })),
+              ]}
+              hint={t('bench.examplesHint')}
+              onChange={(value) => {
+                const entry = EXAMPLE_REPORTS.find((e) => e.id === value);
+                if (entry) loadExample(entry);
+              }}
+            />
+          </div>
 
           {isReading ? (
             <p className="status-banner" role="status">
@@ -366,6 +475,11 @@ export function BenchmarkView({
                 <Badge tone={report.synthetic ? 'warn' : 'ok'}>
                   {report.synthetic ? t('bench.syntheticBadge') : t('bench.realBadge')}
                 </Badge>
+                <Badge tone={isOpenLoop ? 'cache' : 'neutral'}>
+                  {isOpenLoop ? t('bench.modeBadge.open') : t('bench.modeBadge.closed')}
+                </Badge>
+                <Badge tone="neutral">{report.schema === 'kvlens.benchmark/v2' ? 'v2' : 'v1'}</Badge>
+                {existingProfile ? <Badge tone="ok">{t('bench.calibratedExisting')}</Badge> : null}
               </div>
               <dl className="meta-dl">
                 <div>
@@ -404,8 +518,8 @@ export function BenchmarkView({
                 />
               </div>
               <p className="muted-note">
-                {t('bench.targetSummary')}: {hw.model.label}, {hw.gpu.label}, {hw.quant.label}, KV{' '}
-                {hw.kvBytes === 1 ? 'FP8' : 'BF16'}
+                {t('bench.targetSummary')}: {calBaseline.model.label}, {calBaseline.gpu.label},{' '}
+                {calBaseline.quant.label}, KV {calBaseline.kvBytes === 1 ? 'FP8' : 'BF16'}
               </p>
             </div>
           ) : null}
@@ -452,9 +566,13 @@ export function BenchmarkView({
               </div>
             </div>
 
+            <p className="muted-note top-space">
+              {isOpenLoop ? t('bench.axisOpenNote') : t('bench.axisClosedNote')}
+            </p>
+
             <div className="two-chart-grid">
               <LineChart
-                title={t('bench.chart.tpot')}
+                title={isOpenLoop ? t('bench.chart.tpotOpen') : t('bench.chart.tpot')}
                 series={[
                   {
                     label: t('bench.legend.measured'),
@@ -467,30 +585,45 @@ export function BenchmarkView({
                     values: activePoints.map((p) => p.predictedTpotMs),
                   },
                 ]}
-                xValues={concX}
+                xValues={loadX}
                 categoryAxis
                 height={210}
-                ariaLabel={t('bench.chart.tpot')}
+                ariaLabel={isOpenLoop ? t('bench.chart.tpotOpen') : t('bench.chart.tpot')}
               />
-              <LineChart
-                title={t('bench.chart.ttft')}
-                series={[
-                  {
-                    label: t('bench.legend.measured'),
-                    colorVar: 'var(--color-series-measured)',
-                    values: measuredTtft,
-                  },
-                  {
-                    label: t('bench.legend.predicted'),
-                    colorVar: 'var(--color-series-predicted)',
-                    values: activePoints.map((p) => p.predictedTtftP50Ms),
-                  },
-                ]}
-                xValues={concX}
-                categoryAxis
-                height={210}
-                ariaLabel={t('bench.chart.ttft')}
-              />
+              <div>
+                {hasReasoningSplit ? (
+                  <div className="ttft-metric-bar">
+                    <SegmentedControl
+                      ariaLabel={t('bench.ttftMetricLabel')}
+                      value={ttftMetric}
+                      options={[
+                        { value: 'first', label: t('bench.ttftMetric.first') },
+                        { value: 'answer', label: t('bench.ttftMetric.answer') },
+                      ]}
+                      onChange={(v) => setTtftMetric(v as 'first' | 'answer')}
+                    />
+                  </div>
+                ) : null}
+                <LineChart
+                  title={ttftChartTitle}
+                  series={[
+                    {
+                      label: t('bench.legend.measured'),
+                      colorVar: 'var(--color-series-measured)',
+                      values: ttftMeasuredValues,
+                    },
+                    {
+                      label: t('bench.legend.predicted'),
+                      colorVar: 'var(--color-series-predicted)',
+                      values: ttftPredictedValues,
+                    },
+                  ]}
+                  xValues={loadX}
+                  categoryAxis
+                  height={210}
+                  ariaLabel={ttftChartTitle}
+                />
+              </div>
             </div>
 
             <hr className="panel-divider" />
@@ -518,6 +651,9 @@ export function BenchmarkView({
                   </span>
                 </div>
                 <p className="muted-note">{t('bench.applyHint')}</p>
+                <p className="muted-note profile-fp-note">
+                  {t('bench.profileFpLabel')}: <span className="num">{calResult.fingerprint}</span>
+                </p>
               </div>
               <div className="cal-actions">
                 <div className="btn-row">
@@ -525,8 +661,16 @@ export function BenchmarkView({
                     type="button"
                     className="btn btn-primary"
                     onClick={() => {
-                      onApplyCalibration(calResult.hardware);
-                      setNotice(null);
+                      const profile = createCalibrationProfile({
+                        hw: calBaseline,
+                        tp: benchTp,
+                        bwEfficiency: calResult.hardware.bwEfficiency,
+                        mfu: calResult.hardware.mfu,
+                        mode: reportMode,
+                        sourceCreatedAt: report.createdAt,
+                      });
+                      onSaveCalibrationProfile(profile);
+                      setAppliedFp(profile.fingerprint);
                     }}
                   >
                     {t('bench.applyCal')}
@@ -535,25 +679,26 @@ export function BenchmarkView({
                     type="button"
                     className="btn"
                     onClick={() => {
-                      onResetCalibration();
+                      onResetCalibration(calResult.fingerprint);
                       setCalBaseline({
                         ...calBaseline,
                         bwEfficiency: DEFAULT_BW_EFFICIENCY,
                         mfu: DEFAULT_MFU,
                       });
-                      setAppliedSnapshot(null);
+                      setAppliedFp(null);
                     }}
                   >
                     {t('bench.resetCal')}
                   </button>
                 </div>
-                {appliedSnapshot &&
-                appliedSnapshot.bw === calResult.hardware.bwEfficiency &&
-                appliedSnapshot.mfu === calResult.hardware.mfu &&
-                hw.bwEfficiency === calResult.hardware.bwEfficiency ? (
+                {appliedFp !== null && appliedFp === calResult.fingerprint ? (
                   <div className="applied-confirm" role="status">
                     <p className="ok-text">{t('bench.appliedNote')}</p>
-                    <button type="button" className="btn" onClick={onGoPlanner}>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => onGoPlanner(benchTp)}
+                    >
                       {t('bench.goPlanner')}
                     </button>
                   </div>
@@ -568,35 +713,75 @@ export function BenchmarkView({
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th scope="col" className="num">{t('bench.col.conc')}</th>
+                    <th scope="col" className="num">{loadColumnLabel}</th>
+                    {isOpenLoop ? (
+                      <th scope="col" className="num">{t('bench.col.inflight')}</th>
+                    ) : null}
                     <th scope="col" className="num">{t('bench.col.req')}</th>
                     <th scope="col" className="num">{t('bench.col.err')}</th>
                     <th scope="col" className="num">{t('bench.col.rps')}</th>
                     <th scope="col" className="num">{t('bench.col.tps')}</th>
-                    <th scope="col" className="num">{t('bench.col.ttft50')}</th>
-                    <th scope="col" className="num">{t('bench.col.ttft95')}</th>
+                    {!hasReasoningSplit ? (
+                      <>
+                        <th scope="col" className="num">{t('bench.col.ttft50')}</th>
+                        <th scope="col" className="num">{t('bench.col.ttft95')}</th>
+                      </>
+                    ) : (
+                      <>
+                        <th scope="col" className="num">{t('bench.col.ttftFirst50')}</th>
+                        <th scope="col" className="num">{t('bench.col.ttftAnswer50')}</th>
+                        <th scope="col" className="num">{t('bench.col.reasonMean')}</th>
+                      </>
+                    )}
                     <th scope="col" className="num">{t('bench.col.tpot50')}</th>
                     <th scope="col" className="num">{t('bench.col.tpot95')}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {report.levels.map((l) => (
-                    <tr key={l.concurrency}>
-                      <td data-label={t('bench.col.conc')} className="num cell-strong">
-                        {l.concurrency}
+                  {levelRows.map((l, idx) => (
+                    <tr key={`${l.concurrency}-${idx}`}>
+                      <td data-label={loadColumnLabel} className="num cell-strong">
+                        {isOpenLoop ? (l.offeredQps ?? l.rps) : l.concurrency}
                       </td>
+                      {isOpenLoop ? (
+                        <td data-label={t('bench.col.inflight')} className="num">
+                          {l.concurrency}
+                        </td>
+                      ) : null}
                       <td data-label={t('bench.col.req')} className="num">{l.requests}</td>
                       <td data-label={t('bench.col.err')} className="num">{l.errors}</td>
                       <td data-label={t('bench.col.rps')} className="num">{l.rps.toFixed(2)}</td>
                       <td data-label={t('bench.col.tps')} className="num">
                         {l.outputTokensPerSec.toFixed(1)}
                       </td>
-                      <td data-label={t('bench.col.ttft50')} className="num">
-                        {l.ttftMs.p50.toFixed(0)}
-                      </td>
-                      <td data-label={t('bench.col.ttft95')} className="num">
-                        {l.ttftMs.p95.toFixed(0)}
-                      </td>
+                      {!hasReasoningSplit ? (
+                        <>
+                          <td data-label={t('bench.col.ttft50')} className="num">
+                            {l.ttftMs.p50.toFixed(0)}
+                          </td>
+                          <td data-label={t('bench.col.ttft95')} className="num">
+                            {l.ttftMs.p95.toFixed(0)}
+                          </td>
+                        </>
+                      ) : (
+                        <>
+                          <td
+                            data-label={t('bench.col.ttftFirst50')}
+                            className="num"
+                          >
+                            {(l.ttftFirstMs ?? l.ttftMs).p50.toFixed(0)}
+                          </td>
+                          <td
+                            data-label={t('bench.col.ttftAnswer50')}
+                            className="num"
+                          >
+                            {l.ttftMs.p50.toFixed(0)}
+                          </td>
+                          <td data-label={t('bench.col.reasonMean')} className="num">
+                            {(l.reasoningTokens?.mean ?? 0).toFixed(0)}
+                          </td>
+                        </>
+                      )}
                       <td data-label={t('bench.col.tpot50')} className="num">
                         {l.tpotMs.p50.toFixed(1)}
                       </td>

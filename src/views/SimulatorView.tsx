@@ -96,12 +96,14 @@ export function SimulatorView({
   onOptionsChange,
   active,
   runRequestId = 0,
+  isCalibrated = false,
 }: {
   hardware: HardwareConfig;
   options: SimulatorOptions;
   onOptionsChange: (next: SimulatorOptions) => void;
   active: boolean;
   runRequestId?: number;
+  isCalibrated?: boolean;
 }) {
   const { t } = useI18n();
   const simRef = useRef<InferenceSimulator | null>(null);
@@ -311,6 +313,7 @@ export function SimulatorView({
             <span className="meta-chip">{hardware.gpu.label}</span>
             <span className="meta-chip">{hardware.quant.label}</span>
             <span className="meta-chip num">TP={options.tp}</span>
+            {isCalibrated ? <Badge tone="ok">{t('sim.calibratedChip')}</Badge> : null}
             <span className="meta-chip num">
               {t('sim.simClock')} {(snapshot.simTimeMs / 1000).toFixed(1)}s
             </span>

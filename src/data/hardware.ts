@@ -20,10 +20,13 @@ export interface ModelSpec {
   sourceUrl: string;
 }
 
+export type GpuVendor = 'NVIDIA' | 'AMD' | 'Huawei';
+export type GpuNoteKey = 'consumerP2P' | 'exportH20' | 'hccs' | 'ifLink';
+
 export interface GpuSpec {
   id: string;
   label: string;
-  vendor: 'NVIDIA';
+  vendor: GpuVendor;
   memoryGB: number;
   bandwidthGBs: number;
   bf16Tflops: number;
@@ -31,7 +34,8 @@ export interface GpuSpec {
   nvlink: boolean;
   interconnectGBs: number;
   maxPerNode: number;
-  noteKey?: 'consumerP2P' | 'exportH20';
+  noteKey?: GpuNoteKey;
+  sourceUrl?: string;
 }
 
 export interface WeightQuantSpec {
@@ -201,6 +205,110 @@ export const MODELS: ModelSpec[] = [
     maxContext: 163840,
     sourceUrl: 'https://huggingface.co/deepseek-ai/DeepSeek-V3-0324/blob/main/config.json',
   },
+  {
+    id: 'qwen3-4b',
+    label: 'Qwen3-4B',
+    hfRepo: 'Qwen/Qwen3-4B',
+    paramsB: 4.02,
+    activeParamsB: 4.02,
+    isMoe: false,
+    nativeFp8: false,
+    architecture: 'gqa',
+    layers: 36,
+    hiddenSize: 2560,
+    attnHeads: 32,
+    kvHeads: 8,
+    headDim: 128,
+    maxContext: 40960,
+    sourceUrl: 'https://huggingface.co/Qwen/Qwen3-4B/blob/main/config.json',
+  },
+  {
+    id: 'qwen3-8b',
+    label: 'Qwen3-8B',
+    hfRepo: 'Qwen/Qwen3-8B',
+    paramsB: 8.19,
+    activeParamsB: 8.19,
+    isMoe: false,
+    nativeFp8: false,
+    architecture: 'gqa',
+    layers: 36,
+    hiddenSize: 4096,
+    attnHeads: 32,
+    kvHeads: 8,
+    headDim: 128,
+    maxContext: 40960,
+    sourceUrl: 'https://huggingface.co/Qwen/Qwen3-8B/blob/main/config.json',
+  },
+  {
+    id: 'qwen3-32b',
+    label: 'Qwen3-32B',
+    hfRepo: 'Qwen/Qwen3-32B',
+    paramsB: 32.76,
+    activeParamsB: 32.76,
+    isMoe: false,
+    nativeFp8: false,
+    architecture: 'gqa',
+    layers: 64,
+    hiddenSize: 5120,
+    attnHeads: 64,
+    kvHeads: 8,
+    headDim: 128,
+    maxContext: 40960,
+    sourceUrl: 'https://huggingface.co/Qwen/Qwen3-32B/blob/main/config.json',
+  },
+  {
+    id: 'qwen3-30b-a3b',
+    label: 'Qwen3-30B-A3B (MoE)',
+    hfRepo: 'Qwen/Qwen3-30B-A3B',
+    paramsB: 30.53,
+    activeParamsB: 3.3,
+    isMoe: true,
+    nativeFp8: false,
+    architecture: 'gqa',
+    layers: 48,
+    hiddenSize: 2048,
+    attnHeads: 32,
+    kvHeads: 4,
+    headDim: 128,
+    maxContext: 40960,
+    sourceUrl: 'https://huggingface.co/Qwen/Qwen3-30B-A3B/blob/main/config.json',
+  },
+  {
+    id: 'qwen3-235b-a22b',
+    label: 'Qwen3-235B-A22B (MoE)',
+    hfRepo: 'Qwen/Qwen3-235B-A22B',
+    paramsB: 235,
+    activeParamsB: 22,
+    isMoe: true,
+    nativeFp8: false,
+    architecture: 'gqa',
+    layers: 94,
+    hiddenSize: 4096,
+    attnHeads: 64,
+    kvHeads: 4,
+    headDim: 128,
+    maxContext: 40960,
+    sourceUrl: 'https://huggingface.co/Qwen/Qwen3-235B-A22B/blob/main/config.json',
+  },
+  {
+    id: 'deepseek-r1',
+    label: 'DeepSeek-R1 (671B MoE, MLA)',
+    hfRepo: 'deepseek-ai/DeepSeek-R1',
+    paramsB: 671,
+    activeParamsB: 37,
+    isMoe: true,
+    nativeFp8: true,
+    architecture: 'mla',
+    layers: 61,
+    hiddenSize: 7168,
+    attnHeads: 128,
+    kvHeads: 128,
+    headDim: 128,
+    kvLoraRank: 512,
+    qkRopeHeadDim: 64,
+    maxContext: 163840,
+    sourceUrl: 'https://huggingface.co/deepseek-ai/DeepSeek-R1/blob/main/config.json',
+  },
 ];
 
 export const GPUS: GpuSpec[] = [
@@ -290,14 +398,78 @@ export const GPUS: GpuSpec[] = [
     maxPerNode: 8,
     noteKey: 'consumerP2P',
   },
+  {
+    id: 'b200-sxm',
+    label: 'B200 SXM · 180 GB',
+    vendor: 'NVIDIA',
+    memoryGB: 180,
+    bandwidthGBs: 7700,
+    bf16Tflops: 2250,
+    supportsFp8: true,
+    nvlink: true,
+    interconnectGBs: 1800,
+    maxPerNode: 8,
+    sourceUrl: 'https://www.nvidia.com/en-us/data-center/hgx/',
+  },
+  {
+    id: 'rtx5090',
+    label: 'RTX 5090 · 32 GB',
+    vendor: 'NVIDIA',
+    memoryGB: 32,
+    bandwidthGBs: 1792,
+    bf16Tflops: 209.5,
+    supportsFp8: true,
+    nvlink: false,
+    interconnectGBs: 32,
+    maxPerNode: 8,
+    noteKey: 'consumerP2P',
+    sourceUrl:
+      'https://images.nvidia.com/aem-dam/Solutions/geforce/blackwell/nvidia-rtx-blackwell-gpu-architecture.pdf',
+  },
+  {
+    id: 'ascend-910b2',
+    label: 'Ascend 910B2 · 64 GB',
+    vendor: 'Huawei',
+    memoryGB: 64,
+    bandwidthGBs: 1600,
+    bf16Tflops: 376,
+    supportsFp8: false,
+    nvlink: false,
+    interconnectGBs: 56,
+    maxPerNode: 8,
+    noteKey: 'hccs',
+    sourceUrl: 'https://www.hiascend.com/hardware/ai-server?tag=900A2',
+  },
+  {
+    id: 'mi300x',
+    label: 'MI300X · 192 GB',
+    vendor: 'AMD',
+    memoryGB: 192,
+    bandwidthGBs: 5300,
+    bf16Tflops: 1307.4,
+    supportsFp8: true,
+    nvlink: false,
+    interconnectGBs: 128,
+    maxPerNode: 8,
+    noteKey: 'ifLink',
+    sourceUrl: 'https://www.amd.com/en/products/accelerators/instinct/mi300/mi300x.html',
+  },
 ];
 
-export function findModel(id: string): ModelSpec {
-  return MODELS.find((m) => m.id === id) ?? MODELS[0];
+export function findModel(id: string, customModels: ModelSpec[] = []): ModelSpec {
+  return (
+    customModels.find((m) => m.id === id) ??
+    MODELS.find((m) => m.id === id) ??
+    MODELS[0]
+  );
 }
 
-export function findGpu(id: string): GpuSpec {
-  return GPUS.find((g) => g.id === id) ?? GPUS[0];
+export function findGpu(id: string, customGpus: GpuSpec[] = []): GpuSpec {
+  return (
+    customGpus.find((g) => g.id === id) ??
+    GPUS.find((g) => g.id === id) ??
+    GPUS[0]
+  );
 }
 
 export function findQuant(id: string): WeightQuantSpec {

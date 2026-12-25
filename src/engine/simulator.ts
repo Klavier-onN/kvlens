@@ -1,10 +1,8 @@
-import { GB } from './memory';
 import {
   getKvBytesPerGpuToken,
   getKvPoolBytesPerGpu,
-  getWeightsPerGpuBytes,
 } from './memory';
-import { getEffectivePrefillFlopsPerSec } from './planner';
+import { estimateForwardPassMs } from './physics';
 import type { HardwareConfig } from './types';
 
 export const BLOCK_SIZE = 16;
@@ -772,14 +770,9 @@ export class InferenceSimulator {
 
     for (const req of this.running) req.committedThisStep = false;
 
-    // Compute prefill FLOPs before mutating computedPromptTokens.
-    let prefillFlopsTotal = 0;
     let prefillTokensTotal = 0;
     const hw = cfg.hardware;
     const model = hw.model;
-    const quant = hw.quant;
-    const effFlops = getEffectivePrefillFlopsPerSec(model, hw.gpu, quant, hw, cfg.tp);
-    const effBwBytesPerMs = (hw.gpu.bandwidthGBs * GB * hw.bwEfficiency) / 1000;
 
     // Allocate blocks in priority order; once allocated, a request's blocks are committed for this step.
     const survivingDecodes: SimRequest[] = [];
@@ -803,16 +796,11 @@ export class InferenceSimulator {
       if (this.allocateAdditionalBlocks(req, targetKv)) {
         req.committedThisStep = true;
         survivingPrefills.set(req, chunk);
-        const ctxMid = req.computedPromptTokens + chunk * 0.5;
-        prefillFlopsTotal +=
-          chunk * (2 * model.activeParamsB * GB + 4 * model.layers * model.hiddenSize * Math.max(64, ctxMid));
         prefillTokensTotal += chunk;
       } else {
         this.abortRequest(req);
       }
     }
-
-    const prefillComputeMs = prefillTokensTotal > 0 ? (prefillFlopsTotal / effFlops) * 1000 : 0;
 
     // Advance prompt computation for prefilled survivors.
     for (const [req, chunk] of survivingPrefills) {
@@ -832,35 +820,23 @@ export class InferenceSimulator {
       }
     }
 
-    // Decode cost (includes emitters produced by prefill forward pass).
-    let decodeWeightBytes = 0;
-    let decodeKvBytes = 0;
-    let decodeComputeMs = 0;
-    if (emitters.length > 0) {
-      decodeWeightBytes = getWeightsPerGpuBytes(model, quant, cfg.tp);
-      if (model.isMoe) {
-        const activeRatio = model.activeParamsB / model.paramsB;
-        decodeWeightBytes *=
-          activeRatio + (1 - activeRatio) * (1 - Math.exp(-emitters.length / 16));
-      }
-      const kvBytesPerGpuToken = getKvBytesPerGpuToken(model, hw.kvBytes, cfg.tp);
-      for (const req of emitters) {
-        const ctxRead = req.computedPromptTokens + req.generatedTokens + 1;
-        decodeKvBytes += ctxRead * kvBytesPerGpuToken;
-      }
-      decodeComputeMs =
-        ((emitters.length * 2 * model.activeParamsB * GB) / effFlops) * 1000;
-    }
-    const decodeMemMs = (decodeWeightBytes + decodeKvBytes) / effBwBytesPerMs;
-    const decodeBodyMs = emitters.length > 0 ? Math.max(decodeMemMs, decodeComputeMs) : 0;
-    const tpCommMs = this.estimateCommMs(emitters.length + prefillTokensTotal);
-    const stepOverhead = prefillTokensTotal > 0 || emitters.length > 0 ? 1.4 : 0;
-
-    // When non-chunked, prefill and decode execute as separate forward passes -> additive.
-    // When chunked, they share a forward pass -> overlap most weight reads, keep additive KV + compute.
-    const stepMs = cfg.enableChunkedPrefill
-      ? prefillComputeMs + decodeBodyMs * 0.75 + tpCommMs + stepOverhead
-      : prefillComputeMs + decodeBodyMs + tpCommMs + stepOverhead;
+    // Shared physics with the planner: mixed forward pass (chunked) or separate prefill + decode passes.
+    const prefillChunks = [...survivingPrefills].map(([req, chunk]) => ({
+      tokens: chunk,
+      contextStart: Math.max(0, req.computedPromptTokens - chunk),
+    }));
+    const decodeContexts = emitters.map(
+      (req) => req.computedPromptTokens + req.generatedTokens + 1,
+    );
+    const stepMs = estimateForwardPassMs(
+      model,
+      hw.gpu,
+      hw.quant,
+      hw,
+      cfg.tp,
+      { prefillChunks, decodeContexts },
+      { separatePrefillPass: !cfg.enableChunkedPrefill },
+    );
 
     const safeStepMs = Math.max(0.5, stepMs);
     const startMs = this.simTimeMs;
@@ -917,18 +893,6 @@ export class InferenceSimulator {
       return Math.max(idleJump, 1);
     }
     return safeStepMs;
-  }
-
-  private estimateCommMs(batchTokens: number): number {
-    const tp = this.cfg.tp;
-    if (tp <= 1) return 0;
-    const gpu = this.cfg.hardware.gpu;
-    const model = this.cfg.hardware.model;
-    const linkBytesPerSec = Math.max(1, gpu.interconnectGBs) * GB;
-    const payload = Math.max(1, batchTokens) * model.hiddenSize * 2;
-    const transferMs = (payload / linkBytesPerSec) * 1000 * 0.1;
-    const latencyMs = Math.log2(tp) * model.layers * (gpu.nvlink ? 0.001 : 0.003);
-    return transferMs + latencyMs;
   }
 
   private usedKvRatio(): number {

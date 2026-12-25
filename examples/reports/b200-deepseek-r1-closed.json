@@ -1,0 +1,301 @@
+{
+  "schema": "kvlens.benchmark/v2",
+  "createdAt": "2026-01-01T00:00:00.000Z",
+  "endpoint": "http://127.0.0.1:8000/v1",
+  "model": "DeepSeek-R1 (671B MoE, MLA)",
+  "hardwareNote": "Synthetic example (deepseek-r1 on 8x b200-sxm, TP=8); generated from physics model, not real GPU measurements.",
+  "synthetic": true,
+  "config": {
+    "mode": "closed-loop",
+    "concurrencyLevels": [
+      1,
+      8,
+      16,
+      32,
+      64
+    ],
+    "qpsLevels": [],
+    "requestsPerLevel": 96,
+    "inputTokens": 2048,
+    "outputTokens": 512,
+    "sharedPrefixTokens": 0,
+    "temperature": 0
+  },
+  "levels": [
+    {
+      "mode": "closed-loop",
+      "concurrency": 1,
+      "requests": 96,
+      "errors": 0,
+      "completionTokensTotal": 49152,
+      "durationSec": 297.929,
+      "rps": 0.322,
+      "outputTokensPerSec": 165,
+      "ttftFirstMs": {
+        "mean": 42.54,
+        "p50": 37.98,
+        "p90": 56.22,
+        "p95": 69.89,
+        "p99": 92.68,
+        "min": 27.35,
+        "max": 120.03
+      },
+      "ttftMs": {
+        "mean": 42.54,
+        "p50": 37.98,
+        "p90": 56.22,
+        "p95": 69.89,
+        "p99": 92.68,
+        "min": 27.35,
+        "max": 120.03
+      },
+      "tpotMs": {
+        "mean": 5.99,
+        "p50": 5.82,
+        "p90": 7.45,
+        "p95": 8.67,
+        "p99": 10.71,
+        "min": 4.19,
+        "max": 13.15
+      },
+      "itlMs": {
+        "mean": 5.93,
+        "p50": 5.7,
+        "p90": 7.64,
+        "p95": 9.1,
+        "p99": 11.52,
+        "min": 4.11,
+        "max": 14.43
+      },
+      "e2eMs": {
+        "mean": 3103.43,
+        "p50": 3012,
+        "p90": 3863.17,
+        "p95": 4500.26,
+        "p99": 5565.49,
+        "min": 2168.44,
+        "max": 6839.68
+      }
+    },
+    {
+      "mode": "closed-loop",
+      "concurrency": 8,
+      "requests": 96,
+      "errors": 0,
+      "completionTokensTotal": 49152,
+      "durationSec": 74.542,
+      "rps": 1.288,
+      "outputTokensPerSec": 659.4,
+      "ttftFirstMs": {
+        "mean": 44.06,
+        "p50": 39.34,
+        "p90": 58.22,
+        "p95": 72.38,
+        "p99": 95.99,
+        "min": 28.32,
+        "max": 124.31
+      },
+      "ttftMs": {
+        "mean": 44.06,
+        "p50": 39.34,
+        "p90": 58.22,
+        "p95": 72.38,
+        "p99": 95.99,
+        "min": 28.32,
+        "max": 124.31
+      },
+      "tpotMs": {
+        "mean": 12.07,
+        "p50": 11.72,
+        "p90": 15,
+        "p95": 17.46,
+        "p99": 21.56,
+        "min": 8.44,
+        "max": 26.48
+      },
+      "itlMs": {
+        "mean": 11.94,
+        "p50": 11.48,
+        "p90": 15.38,
+        "p95": 18.31,
+        "p99": 23.19,
+        "min": 8.27,
+        "max": 29.05
+      },
+      "e2eMs": {
+        "mean": 6211.83,
+        "p50": 6028.26,
+        "p90": 7723.22,
+        "p95": 8994.44,
+        "p99": 11113.15,
+        "min": 4341.16,
+        "max": 13655.59
+      }
+    },
+    {
+      "mode": "closed-loop",
+      "concurrency": 16,
+      "requests": 96,
+      "errors": 0,
+      "completionTokensTotal": 49152,
+      "durationSec": 46.92,
+      "rps": 2.046,
+      "outputTokensPerSec": 1047.6,
+      "ttftFirstMs": {
+        "mean": 42.54,
+        "p50": 37.98,
+        "p90": 56.21,
+        "p95": 69.88,
+        "p99": 92.67,
+        "min": 27.35,
+        "max": 120.02
+      },
+      "ttftMs": {
+        "mean": 42.54,
+        "p50": 37.98,
+        "p90": 56.21,
+        "p95": 69.88,
+        "p99": 92.67,
+        "min": 27.35,
+        "max": 120.02
+      },
+      "tpotMs": {
+        "mean": 15.22,
+        "p50": 14.78,
+        "p90": 18.91,
+        "p95": 22.02,
+        "p99": 27.19,
+        "min": 10.64,
+        "max": 33.39
+      },
+      "itlMs": {
+        "mean": 15.06,
+        "p50": 14.48,
+        "p90": 19.4,
+        "p95": 23.1,
+        "p99": 29.25,
+        "min": 10.43,
+        "max": 36.64
+      },
+      "e2eMs": {
+        "mean": 7819.96,
+        "p50": 7590.56,
+        "p90": 9719.22,
+        "p95": 11322.1,
+        "p99": 13986.76,
+        "min": 5464.39,
+        "max": 17182.31
+      }
+    },
+    {
+      "mode": "closed-loop",
+      "concurrency": 32,
+      "requests": 96,
+      "errors": 0,
+      "completionTokensTotal": 49152,
+      "durationSec": 29.524,
+      "rps": 3.252,
+      "outputTokensPerSec": 1664.8,
+      "ttftFirstMs": {
+        "mean": 45.39,
+        "p50": 40.53,
+        "p90": 59.99,
+        "p95": 74.58,
+        "p99": 98.89,
+        "min": 29.18,
+        "max": 128.08
+      },
+      "ttftMs": {
+        "mean": 45.39,
+        "p50": 40.53,
+        "p90": 59.99,
+        "p95": 74.58,
+        "p99": 98.89,
+        "min": 29.18,
+        "max": 128.08
+      },
+      "tpotMs": {
+        "mean": 19.17,
+        "p50": 18.62,
+        "p90": 23.83,
+        "p95": 27.74,
+        "p99": 34.25,
+        "min": 13.4,
+        "max": 42.07
+      },
+      "itlMs": {
+        "mean": 18.97,
+        "p50": 18.24,
+        "p90": 24.45,
+        "p95": 29.1,
+        "p99": 36.85,
+        "min": 13.13,
+        "max": 46.15
+      },
+      "e2eMs": {
+        "mean": 9841.26,
+        "p50": 9555.35,
+        "p90": 12237.12,
+        "p95": 14249.72,
+        "p99": 17600.64,
+        "min": 6876.58,
+        "max": 21625.85
+      }
+    },
+    {
+      "mode": "closed-loop",
+      "concurrency": 64,
+      "requests": 96,
+      "errors": 0,
+      "completionTokensTotal": 49152,
+      "durationSec": 17.932,
+      "rps": 5.354,
+      "outputTokensPerSec": 2741,
+      "ttftFirstMs": {
+        "mean": 48.34,
+        "p50": 43.16,
+        "p90": 63.88,
+        "p95": 79.42,
+        "p99": 105.32,
+        "min": 31.08,
+        "max": 136.4
+      },
+      "ttftMs": {
+        "mean": 48.34,
+        "p50": 43.16,
+        "p90": 63.88,
+        "p95": 79.42,
+        "p99": 105.32,
+        "min": 31.08,
+        "max": 136.4
+      },
+      "tpotMs": {
+        "mean": 23.3,
+        "p50": 22.62,
+        "p90": 28.96,
+        "p95": 33.71,
+        "p99": 41.62,
+        "min": 16.29,
+        "max": 51.12
+      },
+      "itlMs": {
+        "mean": 23.06,
+        "p50": 22.17,
+        "p90": 29.71,
+        "p95": 35.36,
+        "p99": 44.78,
+        "min": 15.96,
+        "max": 56.09
+      },
+      "e2eMs": {
+        "mean": 11954.64,
+        "p50": 11601.98,
+        "p90": 14862.44,
+        "p95": 17305.23,
+        "p99": 21373.14,
+        "min": 8355.27,
+        "max": 26258.72
+      }
+    }
+  ]
+}

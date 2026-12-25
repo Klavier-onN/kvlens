@@ -1,6 +1,6 @@
 {
   "name": "kvlens",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -11,8 +11,10 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "pretest:e2e": "npm run build",
+    "test:e2e": "node tests/e2e/verify-e2e.mjs",
     "bench": "cd bench && uv run kvlens-bench",
-    "bench:test": "cd bench && uv run --no-project python -m unittest discover -s tests -v"
+    "bench:test": "PYTHONPATH=bench/src python3 -m unittest discover -s bench/tests -v"
   },
   "dependencies": {
     "react": "^19.3.1",
@@ -22,6 +24,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "puppeteer-core": "^26.3.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"

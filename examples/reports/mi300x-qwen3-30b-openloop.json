@@ -1,0 +1,420 @@
+{
+  "schema": "kvlens.benchmark/v2",
+  "createdAt": "2026-01-01T00:00:00.000Z",
+  "endpoint": "http://127.0.0.1:8000/v1",
+  "model": "Qwen3-30B-A3B (MoE)",
+  "hardwareNote": "Synthetic example (qwen3-30b-a3b on 2x mi300x, TP=2); generated from physics model, not real GPU measurements.",
+  "synthetic": true,
+  "config": {
+    "mode": "open-loop",
+    "concurrencyLevels": [],
+    "qpsLevels": [
+      2,
+      5,
+      10,
+      20,
+      35,
+      50,
+      65
+    ],
+    "requestsPerLevel": 96,
+    "inputTokens": 1024,
+    "outputTokens": 256,
+    "sharedPrefixTokens": 256,
+    "temperature": 0
+  },
+  "levels": [
+    {
+      "mode": "open-loop",
+      "concurrency": 3,
+      "offeredQps": 2,
+      "requests": 96,
+      "errors": 0,
+      "completionTokensTotal": 24576,
+      "durationSec": 48,
+      "rps": 2,
+      "outputTokensPerSec": 512,
+      "ttftFirstMs": {
+        "mean": 23.59,
+        "p50": 21.06,
+        "p90": 31.17,
+        "p95": 38.75,
+        "p99": 51.39,
+        "min": 15.16,
+        "max": 66.55
+      },
+      "ttftMs": {
+        "mean": 23.59,
+        "p50": 21.06,
+        "p90": 31.17,
+        "p95": 38.75,
+        "p99": 51.39,
+        "min": 15.16,
+        "max": 66.55
+      },
+      "tpotMs": {
+        "mean": 6.07,
+        "p50": 5.89,
+        "p90": 7.54,
+        "p95": 8.78,
+        "p99": 10.84,
+        "min": 4.24,
+        "max": 13.31
+      },
+      "itlMs": {
+        "mean": 6.13,
+        "p50": 5.89,
+        "p90": 7.89,
+        "p95": 9.39,
+        "p99": 11.9,
+        "min": 4.24,
+        "max": 14.9
+      },
+      "e2eMs": {
+        "mean": 1571.44,
+        "p50": 1523.01,
+        "p90": 1953.87,
+        "p95": 2277.65,
+        "p99": 2815.59,
+        "min": 1096.36,
+        "max": 3460.6
+      }
+    },
+    {
+      "mode": "open-loop",
+      "concurrency": 13,
+      "offeredQps": 5,
+      "requests": 96,
+      "errors": 0,
+      "completionTokensTotal": 24576,
+      "durationSec": 19.2,
+      "rps": 5,
+      "outputTokensPerSec": 1280,
+      "ttftFirstMs": {
+        "mean": 26,
+        "p50": 23.22,
+        "p90": 34.36,
+        "p95": 42.72,
+        "p99": 56.65,
+        "min": 16.72,
+        "max": 73.37
+      },
+      "ttftMs": {
+        "mean": 26,
+        "p50": 23.22,
+        "p90": 34.36,
+        "p95": 42.72,
+        "p99": 56.65,
+        "min": 16.72,
+        "max": 73.37
+      },
+      "tpotMs": {
+        "mean": 9.72,
+        "p50": 9.44,
+        "p90": 12.08,
+        "p95": 14.06,
+        "p99": 17.36,
+        "min": 6.79,
+        "max": 21.33
+      },
+      "itlMs": {
+        "mean": 9.81,
+        "p50": 9.44,
+        "p90": 12.64,
+        "p95": 15.05,
+        "p99": 19.06,
+        "min": 6.79,
+        "max": 23.87
+      },
+      "e2eMs": {
+        "mean": 2504.6,
+        "p50": 2430.42,
+        "p90": 3114.76,
+        "p95": 3628.02,
+        "p99": 4483.45,
+        "min": 1748.17,
+        "max": 5512.52
+      }
+    },
+    {
+      "mode": "open-loop",
+      "concurrency": 33,
+      "offeredQps": 10,
+      "requests": 96,
+      "errors": 0,
+      "completionTokensTotal": 24576,
+      "durationSec": 9.6,
+      "rps": 10,
+      "outputTokensPerSec": 2560,
+      "ttftFirstMs": {
+        "mean": 29.44,
+        "p50": 26.28,
+        "p90": 38.9,
+        "p95": 48.36,
+        "p99": 64.13,
+        "min": 18.92,
+        "max": 83.05
+      },
+      "ttftMs": {
+        "mean": 29.44,
+        "p50": 26.28,
+        "p90": 38.9,
+        "p95": 48.36,
+        "p99": 64.13,
+        "min": 18.92,
+        "max": 83.05
+      },
+      "tpotMs": {
+        "mean": 12.87,
+        "p50": 12.49,
+        "p90": 15.99,
+        "p95": 18.61,
+        "p99": 22.98,
+        "min": 8.99,
+        "max": 28.23
+      },
+      "itlMs": {
+        "mean": 12.99,
+        "p50": 12.49,
+        "p90": 16.74,
+        "p95": 19.92,
+        "p99": 25.23,
+        "min": 8.99,
+        "max": 31.6
+      },
+      "e2eMs": {
+        "mean": 3311.29,
+        "p50": 3211.23,
+        "p90": 4116.35,
+        "p95": 4793.91,
+        "p99": 5924.03,
+        "min": 2311.37,
+        "max": 7281.7
+      }
+    },
+    {
+      "mode": "open-loop",
+      "concurrency": 96,
+      "offeredQps": 20,
+      "requests": 96,
+      "errors": 0,
+      "completionTokensTotal": 24576,
+      "durationSec": 4.8,
+      "rps": 20,
+      "outputTokensPerSec": 5120,
+      "ttftFirstMs": {
+        "mean": 41.53,
+        "p50": 37.08,
+        "p90": 54.88,
+        "p95": 68.23,
+        "p99": 90.48,
+        "min": 26.7,
+        "max": 117.18
+      },
+      "ttftMs": {
+        "mean": 41.53,
+        "p50": 37.08,
+        "p90": 54.88,
+        "p95": 68.23,
+        "p99": 90.48,
+        "min": 26.7,
+        "max": 117.18
+      },
+      "tpotMs": {
+        "mean": 23.53,
+        "p50": 22.85,
+        "p90": 29.25,
+        "p95": 34.05,
+        "p99": 42.04,
+        "min": 16.45,
+        "max": 51.64
+      },
+      "itlMs": {
+        "mean": 23.76,
+        "p50": 22.85,
+        "p90": 30.62,
+        "p95": 36.44,
+        "p99": 46.16,
+        "min": 16.45,
+        "max": 57.81
+      },
+      "e2eMs": {
+        "mean": 6041.68,
+        "p50": 5863.83,
+        "p90": 7513.63,
+        "p95": 8750.98,
+        "p99": 10810.68,
+        "min": 4221.45,
+        "max": 13285.38
+      }
+    },
+    {
+      "mode": "open-loop",
+      "concurrency": 96,
+      "offeredQps": 35,
+      "requests": 96,
+      "errors": 0,
+      "completionTokensTotal": 24576,
+      "durationSec": 2.743,
+      "rps": 34.998,
+      "outputTokensPerSec": 8959.5,
+      "ttftFirstMs": {
+        "mean": 114.17,
+        "p50": 101.93,
+        "p90": 150.86,
+        "p95": 187.56,
+        "p99": 248.72,
+        "min": 73.39,
+        "max": 322.11
+      },
+      "ttftMs": {
+        "mean": 114.17,
+        "p50": 101.93,
+        "p90": 150.86,
+        "p95": 187.56,
+        "p99": 248.72,
+        "min": 73.39,
+        "max": 322.11
+      },
+      "tpotMs": {
+        "mean": 63.93,
+        "p50": 62.07,
+        "p90": 79.45,
+        "p95": 92.48,
+        "p99": 114.21,
+        "min": 44.69,
+        "max": 140.27
+      },
+      "itlMs": {
+        "mean": 64.55,
+        "p50": 62.07,
+        "p90": 83.17,
+        "p95": 99,
+        "p99": 125.38,
+        "min": 44.69,
+        "max": 157.03
+      },
+      "e2eMs": {
+        "mean": 16416.32,
+        "p50": 15929.78,
+        "p90": 20410.61,
+        "p95": 23769.96,
+        "p99": 29372.27,
+        "min": 11469.34,
+        "max": 36090.96
+      }
+    },
+    {
+      "mode": "open-loop",
+      "concurrency": 96,
+      "offeredQps": 50,
+      "requests": 96,
+      "errors": 0,
+      "completionTokensTotal": 24576,
+      "durationSec": 2.227,
+      "rps": 43.107,
+      "outputTokensPerSec": 11035.5,
+      "ttftFirstMs": {
+        "mean": 1286.89,
+        "p50": 1149.01,
+        "p90": 1700.53,
+        "p95": 2114.17,
+        "p99": 2803.58,
+        "min": 827.29,
+        "max": 3630.86
+      },
+      "ttftMs": {
+        "mean": 1286.89,
+        "p50": 1149.01,
+        "p90": 1700.53,
+        "p95": 2114.17,
+        "p99": 2803.58,
+        "min": 827.29,
+        "max": 3630.86
+      },
+      "tpotMs": {
+        "mean": 167.62,
+        "p50": 162.74,
+        "p90": 208.31,
+        "p95": 242.48,
+        "p99": 299.44,
+        "min": 117.17,
+        "max": 367.79
+      },
+      "itlMs": {
+        "mean": 169.25,
+        "p50": 162.74,
+        "p90": 218.07,
+        "p95": 259.57,
+        "p99": 328.74,
+        "min": 117.17,
+        "max": 411.73
+      },
+      "e2eMs": {
+        "mean": 44029.99,
+        "p50": 42647.71,
+        "p90": 54819.58,
+        "p95": 63946.57,
+        "p99": 79160.78,
+        "min": 30705.64,
+        "max": 97417.31
+      }
+    },
+    {
+      "mode": "open-loop",
+      "concurrency": 96,
+      "offeredQps": 65,
+      "requests": 96,
+      "errors": 0,
+      "completionTokensTotal": 24576,
+      "durationSec": 2.186,
+      "rps": 43.916,
+      "outputTokensPerSec": 11242.5,
+      "ttftFirstMs": {
+        "mean": 1304.93,
+        "p50": 1165.11,
+        "p90": 1724.37,
+        "p95": 2143.81,
+        "p99": 2842.88,
+        "min": 838.88,
+        "max": 3681.76
+      },
+      "ttftMs": {
+        "mean": 1304.93,
+        "p50": 1165.11,
+        "p90": 1724.37,
+        "p95": 2143.81,
+        "p99": 2842.88,
+        "min": 838.88,
+        "max": 3681.76
+      },
+      "tpotMs": {
+        "mean": 160.57,
+        "p50": 155.89,
+        "p90": 199.54,
+        "p95": 232.28,
+        "p99": 286.84,
+        "min": 112.24,
+        "max": 352.32
+      },
+      "itlMs": {
+        "mean": 162.13,
+        "p50": 155.89,
+        "p90": 208.9,
+        "p95": 248.65,
+        "p99": 314.9,
+        "min": 112.24,
+        "max": 394.41
+      },
+      "e2eMs": {
+        "mean": 42250.28,
+        "p50": 40917.06,
+        "p90": 52607.07,
+        "p95": 61375.21,
+        "p99": 75987.08,
+        "min": 29460.08,
+        "max": 93523.36
+      }
+    }
+  ]
+}

@@ -1,6 +1,5 @@
 import type { GpuSpec, ModelSpec, WeightQuantSpec } from '../data/hardware';
 import {
-  GB,
   canTpDivideKvHeads,
   getKvBytesPerGpuToken,
   getKvBytesPerTokenFull,
@@ -11,9 +10,16 @@ import {
   bytesToGiB,
   gpuTotalBytes,
   gibToBytes,
-  getFlopsPerPrefillToken,
 } from './memory';
+import {
+  DEFAULT_TOKEN_BUDGET,
+  estimateDecodePassMs,
+  estimateForwardPassMs,
+  estimatePrefillServiceMs,
+} from './physics';
+import { applyCalibrationProfile } from './calibrationProfile';
 import type {
+  CalibrationProfilesMap,
   HardwareConfig,
   LaunchCommands,
   PlanWarning,
@@ -23,16 +29,7 @@ import type {
   WorkloadConfig,
 } from './types';
 
-export function getEffectivePrefillFlopsPerSec(
-  _model: ModelSpec,
-  gpu: GpuSpec,
-  quant: WeightQuantSpec,
-  hw: HardwareConfig,
-  tp: number,
-): number {
-  const multiplier = quant.requiresFp8TensorCore && !gpu.supportsFp8 ? 1 : quant.computeRateMultiplier;
-  return tp * gpu.bf16Tflops * 1e12 * multiplier * hw.mfu;
-}
+export { getEffectivePrefillFlopsPerSec } from './physics';
 
 export function estimateDecodeStepMs(
   model: ModelSpec,
@@ -43,35 +40,7 @@ export function estimateDecodeStepMs(
   batch: number,
   residentContextTokens: number,
 ): number {
-  const b = Math.max(1, batch);
-  const ctx = Math.max(1, residentContextTokens);
-  const effBandwidthBytesPerSec = gpu.bandwidthGBs * GB * hw.bwEfficiency;
-
-  let weightBytesReadPerGpu = getWeightsPerGpuBytes(model, quant, tp);
-  if (model.isMoe) {
-    // At batch 1 mainly active experts are read; expert touch ratio rises with batch size.
-    const activeRatio = model.activeParamsB / model.paramsB;
-    const touchFraction = activeRatio + (1 - activeRatio) * (1 - Math.exp(-b / 16));
-    weightBytesReadPerGpu *= touchFraction;
-  }
-
-  const kvBytesReadPerGpu = b * ctx * getKvBytesPerGpuToken(model, hw.kvBytes, tp);
-  const memMs = ((weightBytesReadPerGpu + kvBytesReadPerGpu) / effBandwidthBytesPerSec) * 1000;
-
-  const effFlops = getEffectivePrefillFlopsPerSec(model, gpu, quant, hw, tp);
-  const computeMs = ((2 * model.activeParamsB * GB * b) / effFlops) * 1000;
-
-  const commMs = tp <= 1 ? 0 : estimateTpCommMs(model, gpu, tp, b);
-  const overheadMs = 1.1;
-  return Math.max(memMs, computeMs) + overheadMs + commMs;
-}
-
-function estimateTpCommMs(model: ModelSpec, gpu: GpuSpec, tp: number, batch: number): number {
-  const allReduceBytesPerGpu = 2 * 2 * Math.max(1, batch) * model.hiddenSize * 2 * model.layers;
-  const linkBandwidth = Math.max(1, gpu.interconnectGBs) * GB;
-  const transferMs = (allReduceBytesPerGpu / linkBandwidth) * 1000 * 0.15;
-  const collectiveLatencyMs = (tp <= 1 ? 0 : Math.log2(tp) * model.layers * (gpu.nvlink ? 0.0012 : 0.004));
-  return transferMs + collectiveLatencyMs;
+  return estimateDecodePassMs(model, gpu, quant, hw, tp, batch, residentContextTokens);
 }
 
 function getCacheHitRatio(
@@ -89,36 +58,38 @@ export function computeCandidatePlan(
   workload: WorkloadConfig,
   options: PlannerOptions,
   tp: number,
+  calibrationProfiles?: CalibrationProfilesMap,
 ): TpCandidatePlan {
-  const { model, gpu, quant } = hw;
+  const { hardware: effHw, profile: calProfile } = applyCalibrationProfile(hw, tp, calibrationProfiles);
+  const { model, gpu, quant } = effHw;
   const replicas = Math.max(0, Math.floor(options.gpuCount / tp));
   const totalGpus = replicas * tp;
   const warnings: PlanWarning[] = [];
 
   const gpuTotalB = gpuTotalBytes(gpu.memoryGB);
-  const gpuBudgetB = gpuTotalB * hw.gpuMemoryUtilization;
+  const gpuBudgetB = gpuTotalB * effHw.gpuMemoryUtilization;
   const weightsPerGpuB = getWeightsPerGpuBytes(model, quant, tp);
-  const nonKvPerGpuB = weightsPerGpuB + gibToBytes(hw.activationOverheadGiB);
+  const nonKvPerGpuB = weightsPerGpuB + gibToBytes(effHw.activationOverheadGiB);
   const kvPoolPerGpuB = Math.max(0, gpuBudgetB - nonKvPerGpuB);
 
-  const kvBytesPerTokenFull = getKvBytesPerTokenFull(model, hw.kvBytes);
-  const kvBytesPerGpuToken = getKvBytesPerGpuToken(model, hw.kvBytes, tp);
+  const kvBytesPerTokenFull = getKvBytesPerTokenFull(model, effHw.kvBytes);
+  const kvBytesPerGpuToken = getKvBytesPerGpuToken(model, effHw.kvBytes, tp);
   const kvHeadsPerGpu = getKvHeadsPerGpu(model, tp);
-  const tokensPerReplica = getKvPoolTokensPerReplica(hw, tp);
+  const tokensPerReplica = getKvPoolTokensPerReplica(effHw, tp);
 
   const residentContextTokens = Math.min(
-    hw.maxModelLen,
+    effHw.maxModelLen,
     workload.avgInputTokens + workload.avgOutputTokens * 0.5,
   );
   const peakContextTokens = Math.min(
-    hw.maxModelLen,
+    effHw.maxModelLen,
     workload.avgInputTokens + workload.avgOutputTokens,
   );
 
-  if (workload.avgInputTokens + 1 > hw.maxModelLen) {
+  if (workload.avgInputTokens + 1 > effHw.maxModelLen) {
     warnings.push({ code: 'max-context-too-small' });
   }
-  if (hw.maxModelLen > model.maxContext) {
+  if (effHw.maxModelLen > model.maxContext) {
     warnings.push({ code: 'max-model-len-exceeds-card', param: model.maxContext });
   }
   if (quant.requiresFp8TensorCore && !gpu.supportsFp8) {
@@ -152,7 +123,7 @@ export function computeCandidatePlan(
   let tpotAtOptimal = 0;
   const maxBatchToSearch = Math.min(maxConcurrentSteady, 1024);
   for (let b = 1; b <= maxBatchToSearch; b += 1) {
-    const stepMs = estimateDecodeStepMs(model, gpu, quant, hw, tp, b, residentContextTokens);
+    const stepMs = estimateDecodeStepMs(model, gpu, quant, effHw, tp, b, residentContextTokens);
     if (stepMs <= workload.sloTpotMs || b === 1) {
       optimalBatch = b;
       tpotAtOptimal = stepMs;
@@ -164,27 +135,34 @@ export function computeCandidatePlan(
   }
   if (optimalBatch === 0 && maxBatchToSearch >= 1) {
     optimalBatch = 1;
-    tpotAtOptimal = estimateDecodeStepMs(model, gpu, quant, hw, tp, 1, residentContextTokens);
+    tpotAtOptimal = estimateDecodeStepMs(model, gpu, quant, effHw, tp, 1, residentContextTokens);
   }
 
   const tpotSloAchievable =
     maxConcurrentSteady >= 1 &&
-    estimateDecodeStepMs(model, gpu, quant, hw, tp, 1, residentContextTokens) <= workload.sloTpotMs;
+    estimateDecodeStepMs(model, gpu, quant, effHw, tp, 1, residentContextTokens) <= workload.sloTpotMs;
 
   const cacheHitRatio = getCacheHitRatio(model, workload, options);
   const uncachedInputTokens = Math.max(
     16,
     workload.avgInputTokens * (1 - cacheHitRatio),
   );
-  const effPrefillFlops = getEffectivePrefillFlopsPerSec(model, gpu, quant, hw, tp);
-  const prefillComputeMs =
-    (uncachedInputTokens * getFlopsPerPrefillToken(model, uncachedInputTokens)) / effPrefillFlops * 1000;
-  const prefillCommMs = tp <= 1 ? 0 : estimateTpCommMs(model, gpu, tp, Math.max(1, Math.round(uncachedInputTokens / 16))) * 2;
-  const prefillServiceMs = prefillComputeMs + prefillCommMs + 6;
+  const cachedPrefixTokens = Math.max(0, workload.avgInputTokens - uncachedInputTokens);
+  const prefillServiceMs = estimatePrefillServiceMs(
+    model,
+    gpu,
+    quant,
+    effHw,
+    tp,
+    uncachedInputTokens,
+    options.enableChunkedPrefill,
+    DEFAULT_TOKEN_BUDGET,
+    cachedPrefixTokens,
+  );
   const prefillTokensPerSecPerReplica = (uncachedInputTokens / prefillServiceMs) * 1000;
 
   // Engine-seconds consumed per request at the rated decode batch.
-  const decodeStepMs = tpotAtOptimal || estimateDecodeStepMs(model, gpu, quant, hw, tp, 1, residentContextTokens);
+  const decodeStepMs = tpotAtOptimal || estimateDecodeStepMs(model, gpu, quant, effHw, tp, 1, residentContextTokens);
   const decodeEngineMsPerRequest =
     (workload.avgOutputTokens * decodeStepMs) / Math.max(1, optimalBatch);
   const engineMsPerRequest = prefillServiceMs + decodeEngineMsPerRequest;
@@ -195,6 +173,27 @@ export function computeCandidatePlan(
   const rhoAtTargetQps = (lambdaPerReplica * engineMsPerRequest) / 1000;
   const estTtftMsAtTargetQps =
     rhoAtTargetQps >= 1 ? Infinity : prefillServiceMs / (1 - rhoAtTargetQps);
+
+  // Loaded TPOT reflects prefill interference on decode.
+  // Non-chunked prefill has priority, so decodes only get (1 - rhoPrefill) of engine wall time.
+  // Chunked prefill mixes decode tokens into token-budget passes, so decode advances every pass:
+  // average TPOT blends pure decode passes and mixed passes by prefill pass share u = min(1, rhoPrefill).
+  const rhoPrefill = (lambdaPerReplica * prefillServiceMs) / 1000;
+  let tpotUnderLoadMs = decodeStepMs;
+  if (lambdaPerReplica > 0 && maxConcurrentSteady >= 1) {
+    if (!options.enableChunkedPrefill) {
+      tpotUnderLoadMs = decodeStepMs / Math.max(0.05, 1 - Math.min(0.95, rhoPrefill));
+    } else {
+      const bLoaded = Math.max(1, Math.min(maxConcurrentSteady, Math.max(1, optimalBatch)));
+      const chunkTokens = Math.min(DEFAULT_TOKEN_BUDGET, Math.max(16, uncachedInputTokens));
+      const mixedPassMs = estimateForwardPassMs(model, gpu, quant, effHw, tp, {
+        prefillChunks: [{ tokens: chunkTokens, contextStart: cachedPrefixTokens }],
+        decodeContexts: new Array<number>(bLoaded).fill(residentContextTokens),
+      });
+      const u = Math.min(1, Math.max(0, rhoPrefill));
+      tpotUnderLoadMs = (1 - u) * decodeStepMs + u * mixedPassMs;
+    }
+  }
 
   const decodeTokensPerSecPerReplica = optimalBatch > 0 ? (optimalBatch * 1000) / decodeStepMs : 0;
   const poolMaxQps = maxSustainableQpsPerReplica * replicas;
@@ -222,6 +221,7 @@ export function computeCandidatePlan(
   const sloPass =
     fits &&
     tpotSloAchievable &&
+    tpotUnderLoadMs <= workload.sloTpotMs &&
     rhoAtTargetQps < 0.8 &&
     estTtftMsAtTargetQps <= workload.sloTtftMs;
 
@@ -260,6 +260,8 @@ export function computeCandidatePlan(
     maxSustainableQpsPerReplica,
     poolMaxQps,
     poolMaxOutputTokensPerSec,
+    tpotUnderLoadMs,
+    calibrated: Boolean(calProfile),
     gpusNeededForTargetQps,
     meetsTargetOnPool,
     sloPass,
@@ -274,21 +276,25 @@ export function planDeployment(
   hw: HardwareConfig,
   workload: WorkloadConfig,
   options: PlannerOptions,
+  calibrationProfiles?: CalibrationProfilesMap,
 ): PlannerResult {
-  const maxPower = Math.min(64, Math.max(1, Math.pow(2, Math.floor(Math.log2(Math.max(1, options.gpuCount))))));
+  const maxPower = Math.min(
+    64,
+    Math.max(1, 2 ** Math.floor(Math.log2(Math.max(1, options.gpuCount)))),
+  );
   const tpSet = new Set<number>([1, 2, 4, 8, 16, 32, 64].filter((tp) => tp <= maxPower && tp <= options.gpuCount));
   // Always include kvHeads or small divisors when they fall between powers of two (e.g. 6, 12).
   for (const tp of [3, 6, 12, 24]) {
     if (tp <= options.gpuCount && options.gpuCount % tp === 0) tpSet.add(tp);
   }
   const tpList = [...tpSet].sort((a, b) => a - b);
-  const candidates = tpList.map((tp) => computeCandidatePlan(hw, workload, options, tp));
+  const candidates = tpList.map((tp) => computeCandidatePlan(hw, workload, options, tp, calibrationProfiles));
 
   const recommended = pickRecommended(candidates);
 
   let minTpForMemory: number | null = null;
   for (const tp of [1, 2, 3, 4, 6, 8, 12, 16, 32, 64]) {
-    const plan = computeCandidatePlan(hw, workload, { ...options, gpuCount: tp }, tp);
+    const plan = computeCandidatePlan(hw, workload, { ...options, gpuCount: tp }, tp, calibrationProfiles);
     if (plan.fits) {
       minTpForMemory = tp;
       break;
@@ -327,7 +333,7 @@ export function buildLaunchCommands(
   servedModelName = 'kvlens-model',
   modelRepoOverride?: string,
 ): LaunchCommands {
-  const repo = modelRepoOverride?.trim() || model.hfRepo;
+  const repo = modelRepoOverride?.trim() || model.hfRepo || 'your-org/your-model';
   const tp = candidate.tp;
   const maxNumSeqs = candidate.suggestedMaxNumSeqs;
   const maxModelLen = Math.min(hw.maxModelLen, model.maxContext);

@@ -1,7 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
-import { GPUS, MODELS, WEIGHT_QUANTS, findGpu, findModel, findQuant } from '../data/hardware';
+import { useEffect, useId, useMemo, useState } from 'react';
+import { GPUS, MODELS, WEIGHT_QUANTS, findQuant } from '../data/hardware';
+import type { GpuSpec, GpuVendor, ModelSpec } from '../data/hardware';
+import {
+  buildCustomGpu,
+  fetchModelFromHuggingFace,
+  parseModelConfigJson,
+} from '../data/customSpec';
 import { buildLaunchCommands, planDeployment } from '../engine/planner';
+import {
+  findCalibrationProfile,
+  findOtherTopologyProfiles,
+  getCalibrationFingerprint,
+} from '../engine/calibrationProfile';
 import type {
+  CalibrationProfilesMap,
   HardwareConfig,
   PlannerOptions,
   TpCandidatePlan,
@@ -26,6 +38,10 @@ function formatNum(v: number, digits = 1): string {
   });
 }
 
+function isSafeHttpUrl(value: string | undefined): value is string {
+  return Boolean(value && /^https?:\/\//i.test(value));
+}
+
 export function PlannerView({
   hw,
   onHwChange,
@@ -33,8 +49,13 @@ export function PlannerView({
   onWorkloadChange,
   plannerOptions,
   onPlannerOptionsChange,
-  calibrated,
+  calibrationProfiles,
   onResetCalibration,
+  customModels,
+  onAddCustomModel,
+  customGpus,
+  onAddCustomGpu,
+  focusTpRequest = null,
   onVerifyInSimulator,
 }: {
   hw: HardwareConfig;
@@ -43,8 +64,13 @@ export function PlannerView({
   onWorkloadChange: (next: WorkloadConfig) => void;
   plannerOptions: PlannerOptions;
   onPlannerOptionsChange: (next: PlannerOptions) => void;
-  calibrated: boolean;
-  onResetCalibration: () => void;
+  calibrationProfiles: CalibrationProfilesMap;
+  onResetCalibration: (fingerprint?: string) => void;
+  customModels: ModelSpec[];
+  onAddCustomModel: (model: ModelSpec) => void;
+  customGpus: GpuSpec[];
+  onAddCustomGpu: (gpu: GpuSpec) => void;
+  focusTpRequest?: { tp: number; id: number } | null;
   onVerifyInSimulator: (payload: {
     tp: number;
     avgInputTokens: number;
@@ -56,19 +82,38 @@ export function PlannerView({
   }) => void;
 }) {
   const { t } = useI18n();
+  const jsonFieldId = useId();
   const [selectedTp, setSelectedTp] = useState<number | null>(null);
   const [repoOverride, setRepoOverride] = useState('');
   const [servedName, setServedName] = useState('kvlens-model');
   const [engine, setEngine] = useState<'vllm' | 'sglang'>('vllm');
   const [showAdvanced, setShowAdvanced] = useState(false);
 
-  useEffect(() => {
-    if (calibrated) setShowAdvanced(true);
-  }, [calibrated]);
+  const [showCustomModel, setShowCustomModel] = useState(false);
+  const [modelSourceMode, setModelSourceMode] = useState<'repo' | 'json'>('repo');
+  const [hfRepoInput, setHfRepoInput] = useState('');
+  const [jsonInput, setJsonInput] = useState('');
+  const [customModelLabel, setCustomModelLabel] = useState('');
+  const [modelBusy, setModelBusy] = useState(false);
+  const [modelImportError, setModelImportError] = useState<string | null>(null);
+  const [modelImportNotice, setModelImportNotice] = useState<string | null>(null);
+
+  const [showCustomGpu, setShowCustomGpu] = useState(false);
+  const [gpuLabel, setGpuLabel] = useState('');
+  const [gpuVendor, setGpuVendor] = useState<GpuVendor>('NVIDIA');
+  const [gpuMem, setGpuMem] = useState('80');
+  const [gpuBw, setGpuBw] = useState('3350');
+  const [gpuBf16, setGpuBf16] = useState('989');
+  const [gpuInter, setGpuInter] = useState('900');
+  const [gpuMaxNode, setGpuMaxNode] = useState('8');
+  const [gpuFp8, setGpuFp8] = useState(true);
+  const [gpuNvlink, setGpuNvlink] = useState(true);
+  const [gpuImportError, setGpuImportError] = useState<string | null>(null);
+  const [gpuImportNotice, setGpuImportNotice] = useState<string | null>(null);
 
   const result = useMemo(
-    () => planDeployment(hw, workload, plannerOptions),
-    [hw, workload, plannerOptions],
+    () => planDeployment(hw, workload, plannerOptions, calibrationProfiles),
+    [hw, workload, plannerOptions, calibrationProfiles],
   );
 
   const activeTp =
@@ -79,6 +124,108 @@ export function PlannerView({
   const activePlan: TpCandidatePlan =
     result.candidates.find((c) => c.tp === activeTp) ?? result.candidates[0];
   const rec = result.recommended;
+
+  useEffect(() => {
+    if (activePlan.calibrated) setShowAdvanced(true);
+  }, [activePlan.calibrated]);
+
+  useEffect(() => {
+    if (focusTpRequest) setSelectedTp(focusTpRequest.tp);
+  }, [focusTpRequest]);
+
+  const modelMap = useMemo(() => {
+    const map = new Map<string, ModelSpec>();
+    for (const m of MODELS) map.set(m.id, m);
+    for (const m of customModels) map.set(m.id, m);
+    map.set(hw.model.id, hw.model);
+    return map;
+  }, [customModels, hw.model]);
+
+  const gpuMap = useMemo(() => {
+    const map = new Map<string, GpuSpec>();
+    for (const g of GPUS) map.set(g.id, g);
+    for (const g of customGpus) map.set(g.id, g);
+    map.set(hw.gpu.id, hw.gpu);
+    return map;
+  }, [customGpus, hw.gpu]);
+
+  const modelOptions = useMemo(
+    () =>
+      [...modelMap.values()].map((m) => ({
+        value: m.id,
+        label: MODELS.some((b) => b.id === m.id)
+          ? m.label
+          : `${m.label} (${t('custom.customBadge')})`,
+      })),
+    [modelMap, t],
+  );
+
+  const gpuOptions = useMemo(
+    () =>
+      [...gpuMap.values()].map((g) => ({
+        value: g.id,
+        label: GPUS.some((b) => b.id === g.id)
+          ? g.label
+          : `${g.label} (${t('custom.customBadge')})`,
+      })),
+    [gpuMap, t],
+  );
+
+  const activeProfile = findCalibrationProfile(calibrationProfiles, hw, activePlan.tp);
+  const otherProfiles = findOtherTopologyProfiles(calibrationProfiles, hw, activePlan.tp);
+  const otherTpList = [...new Set(otherProfiles.map((p) => p.tp))].sort((a, b) => a - b).join(', ');
+
+  const handleFetchModel = async () => {
+    setModelImportError(null);
+    setModelImportNotice(null);
+    setModelBusy(true);
+    try {
+      const m = await fetchModelFromHuggingFace(hfRepoInput);
+      onAddCustomModel(m);
+      setRepoOverride('');
+      setModelImportNotice(t('custom.modelAdded', { label: m.label }));
+    } catch (err) {
+      setModelImportError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
+  const handleParseJsonModel = () => {
+    setModelImportError(null);
+    setModelImportNotice(null);
+    try {
+      const m = parseModelConfigJson(jsonInput, {
+        label: customModelLabel.trim() || undefined,
+      });
+      onAddCustomModel(m);
+      setModelImportNotice(t('custom.modelAdded', { label: m.label }));
+    } catch (err) {
+      setModelImportError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleAddGpu = () => {
+    setGpuImportError(null);
+    setGpuImportNotice(null);
+    try {
+      const g = buildCustomGpu({
+        label: gpuLabel,
+        vendor: gpuVendor,
+        memoryGB: Number(gpuMem),
+        bandwidthGBs: Number(gpuBw),
+        bf16Tflops: Number(gpuBf16),
+        interconnectGBs: Number(gpuInter),
+        maxPerNode: Number(gpuMaxNode),
+        supportsFp8: gpuFp8,
+        nvlink: gpuNvlink,
+      });
+      onAddCustomGpu(g);
+      setGpuImportNotice(t('custom.gpuAdded', { label: g.label }));
+    } catch (err) {
+      setGpuImportError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const commands = useMemo(
     () =>
@@ -159,7 +306,7 @@ export function PlannerView({
             <SelectField
               label={t('planner.model')}
               value={hw.model.id}
-              options={MODELS.map((m) => ({ value: m.id, label: m.label }))}
+              options={modelOptions}
               hint={
                 hw.model.architecture === 'mla'
                   ? t('planner.arch.mla')
@@ -168,7 +315,8 @@ export function PlannerView({
                     : t('planner.arch.gqa')
               }
               onChange={(id) => {
-                const m = findModel(id);
+                const m = modelMap.get(id);
+                if (!m) return;
                 onHwChange({
                   ...hw,
                   model: m,
@@ -176,19 +324,207 @@ export function PlannerView({
                 });
               }}
             />
+
+            <div className="disclosure compact-disclosure">
+              <button
+                type="button"
+                className="disclosure-toggle"
+                aria-expanded={showCustomModel}
+                onClick={() => setShowCustomModel((v) => !v)}
+              >
+                <svg
+                  className={`disclosure-chevron${showCustomModel ? ' is-open' : ''}`}
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M4 6l4 4 4-4"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                <span>{t('custom.modelImportToggle')}</span>
+              </button>
+              {showCustomModel ? (
+                <div className="disclosure-body stack-fields">
+                  <SegmentedControl
+                    ariaLabel={t('custom.modelImportToggle')}
+                    value={modelSourceMode}
+                    options={[
+                      { value: 'repo', label: t('custom.sourceRepo') },
+                      { value: 'json', label: t('custom.sourceJson') },
+                    ]}
+                    onChange={(v) => setModelSourceMode(v as 'repo' | 'json')}
+                  />
+                  {modelSourceMode === 'repo' ? (
+                    <>
+                      <TextInputField
+                        label={t('custom.hfRepoLabel')}
+                        value={hfRepoInput}
+                        placeholder="Qwen/Qwen3-8B"
+                        hint={t('custom.hfRepoHint')}
+                        onChange={setHfRepoInput}
+                      />
+                      <div className="btn-row">
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={modelBusy}
+                          onClick={() => void handleFetchModel()}
+                        >
+                          {modelBusy ? t('custom.fetching') : t('custom.fetchBtn')}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <TextInputField
+                        label={t('custom.optLabel')}
+                        value={customModelLabel}
+                        placeholder="My Custom Model"
+                        onChange={setCustomModelLabel}
+                      />
+                      <div className="field">
+                        <label htmlFor={jsonFieldId}>{t('custom.jsonLabel')}</label>
+                        <textarea
+                          id={jsonFieldId}
+                          className="code-textarea"
+                          rows={7}
+                          spellCheck={false}
+                          value={jsonInput}
+                          placeholder='{"num_hidden_layers": 36, "hidden_size": 4096, "num_attention_heads": 32, "num_key_value_heads": 8, "max_position_embeddings": 40960}'
+                          onChange={(e) => setJsonInput(e.target.value)}
+                        />
+                        <p className="field-hint">{t('custom.jsonHint')}</p>
+                      </div>
+                      <div className="btn-row">
+                        <button type="button" className="btn" onClick={handleParseJsonModel}>
+                          {t('custom.addJsonBtn')}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  {modelImportError ? (
+                    <div className="error-banner" role="alert">
+                      <p>{modelImportError}</p>
+                    </div>
+                  ) : null}
+                  {modelImportNotice ? (
+                    <p className="ok-banner" role="status">
+                      {modelImportNotice}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
             <SelectField
               label={t('planner.gpu')}
               value={hw.gpu.id}
-              options={GPUS.map((g) => ({ value: g.id, label: g.label }))}
-              hint={
-                hw.gpu.noteKey === 'exportH20'
-                  ? t('planner.gpuNote.exportH20')
-                  : hw.gpu.noteKey === 'consumerP2P'
-                    ? t('planner.gpuNote.consumerP2P')
-                    : undefined
-              }
-              onChange={(id) => onHwChange({ ...hw, gpu: findGpu(id) })}
+              options={gpuOptions}
+              hint={hw.gpu.noteKey ? t(`planner.gpuNote.${hw.gpu.noteKey}`) : undefined}
+              onChange={(id) => {
+                const g = gpuMap.get(id);
+                if (g) onHwChange({ ...hw, gpu: g });
+              }}
             />
+
+            <div className="disclosure compact-disclosure">
+              <button
+                type="button"
+                className="disclosure-toggle"
+                aria-expanded={showCustomGpu}
+                onClick={() => setShowCustomGpu((v) => !v)}
+              >
+                <svg
+                  className={`disclosure-chevron${showCustomGpu ? ' is-open' : ''}`}
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M4 6l4 4 4-4"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                <span>{t('custom.gpuImportToggle')}</span>
+              </button>
+              {showCustomGpu ? (
+                <div className="disclosure-body stack-fields">
+                  <div className="form-grid">
+                    <TextInputField label={t('custom.gpuLabel')} value={gpuLabel} onChange={setGpuLabel} />
+                    <SelectField
+                      label={t('custom.gpuVendor')}
+                      value={gpuVendor}
+                      options={[
+                        { value: 'NVIDIA', label: 'NVIDIA' },
+                        { value: 'AMD', label: 'AMD' },
+                        { value: 'Huawei', label: 'Huawei Ascend' },
+                      ]}
+                      onChange={(v) => setGpuVendor(v as GpuVendor)}
+                    />
+                    <TextInputField
+                      label={t('custom.memGB')}
+                      type="number"
+                      value={gpuMem}
+                      onChange={setGpuMem}
+                    />
+                    <TextInputField
+                      label={t('custom.bwGBs')}
+                      type="number"
+                      value={gpuBw}
+                      onChange={setGpuBw}
+                    />
+                    <TextInputField
+                      label={t('custom.bf16Tflops')}
+                      type="number"
+                      value={gpuBf16}
+                      onChange={setGpuBf16}
+                    />
+                    <TextInputField
+                      label={t('custom.interGBs')}
+                      type="number"
+                      value={gpuInter}
+                      onChange={setGpuInter}
+                    />
+                    <TextInputField
+                      label={t('custom.maxPerNode')}
+                      type="number"
+                      value={gpuMaxNode}
+                      onChange={setGpuMaxNode}
+                    />
+                  </div>
+                  <ToggleRow label={t('custom.supportsFp8')} checked={gpuFp8} onChange={setGpuFp8} />
+                  <ToggleRow label={t('custom.nvlink')} checked={gpuNvlink} onChange={setGpuNvlink} />
+                  <div className="btn-row">
+                    <button type="button" className="btn" onClick={handleAddGpu}>
+                      {t('custom.addGpuBtn')}
+                    </button>
+                  </div>
+                  {gpuImportError ? (
+                    <div className="error-banner" role="alert">
+                      <p>{gpuImportError}</p>
+                    </div>
+                  ) : null}
+                  {gpuImportNotice ? (
+                    <p className="ok-banner" role="status">
+                      {gpuImportNotice}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
             <SliderField
               label={t('planner.gpuCount')}
               value={plannerOptions.gpuCount}
@@ -219,7 +555,7 @@ export function PlannerView({
             <TextInputField
               label={t('planner.repoOverride')}
               value={repoOverride}
-              placeholder={hw.model.hfRepo}
+              placeholder={hw.model.hfRepo || 'org/model-checkpoint'}
               hint={t('planner.repoOverride.hint')}
               onChange={setRepoOverride}
             />
@@ -360,6 +696,7 @@ export function PlannerView({
                         stroke="currentColor"
                         strokeWidth="1.6"
                         strokeLinecap="round"
+                        strokeLinejoin="round"
                       />
                       <circle cx="10" cy="14" r="0.9" fill="currentColor" />
                     </svg>
@@ -451,7 +788,7 @@ export function PlannerView({
                     {c.maxConcurrentSteady}
                   </td>
                   <td data-label={t('planner.col.tpot')} className="num">
-                    {formatNum(c.tpotMsAtOptimalBatch, 1)} ms
+                    {formatNum(c.tpotUnderLoadMs, 1)} ms
                   </td>
                   <td data-label={t('planner.col.ttft')} className="num">
                     {Number.isFinite(c.estTtftMsAtTargetQps)
@@ -588,14 +925,33 @@ export function PlannerView({
             </button>
             {showAdvanced ? (
               <div className="disclosure-body">
-                {calibrated ? (
-                  <div className="calibrated-banner">
-                    <Badge tone="ok">{t('planner.calibratedBadge')}</Badge>
-                    <button type="button" className="btn" onClick={onResetCalibration}>
-                      {t('common.restoreDefault')}
-                    </button>
+                {activePlan.calibrated && activeProfile ? (
+                  <div className="calibration-profile-block">
+                    <div className="calibrated-banner">
+                      <Badge tone="ok">{t('planner.calibratedBadge')}</Badge>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() =>
+                          onResetCalibration(getCalibrationFingerprint(hw, activePlan.tp))
+                        }
+                      >
+                        {t('common.restoreDefault')}
+                      </button>
+                    </div>
+                    <p className="muted-note top-space-sm">
+                      {t('planner.calibratedScope', { fp: activeProfile.fingerprint })}
+                    </p>
+                  </div>
+                ) : otherProfiles.length > 0 ? (
+                  <div className="status-banner" role="status">
+                    {t('planner.otherProfileHint', {
+                      tps: otherTpList,
+                      tp: activePlan.tp,
+                    })}
                   </div>
                 ) : null}
+                <p className="muted-note top-space">{t('planner.manualSlidersHint')}</p>
                 <div className="form-grid top-space">
                   <SliderField
                     label={t('planner.memUtil')}
@@ -666,14 +1022,26 @@ export function PlannerView({
             {hw.model.nativeFp8 && hw.quant.id === 'fp8' ? (
               <p className="muted-note">{t('planner.cmd.nativeFp8Note')}</p>
             ) : null}
-            <a
-              className="text-link"
-              href={hw.model.sourceUrl}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {t('planner.configSource')}
-            </a>
+            {isSafeHttpUrl(hw.model.sourceUrl) ? (
+              <a
+                className="text-link"
+                href={hw.model.sourceUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {t('planner.configSource')}
+              </a>
+            ) : null}
+            {isSafeHttpUrl(hw.gpu.sourceUrl) ? (
+              <a
+                className="text-link"
+                href={hw.gpu.sourceUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {t('planner.gpuSpecSource')}
+              </a>
+            ) : null}
           </div>
         </section>
       </div>

@@ -232,6 +232,13 @@ select:disabled {
   flex-shrink: 0;
 }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--space-xs);
+}
+
 /* Buttons and segmented controls */
 .btn {
   display: inline-flex;
@@ -616,6 +623,41 @@ input[type="range"] {
 .field select,
 select {
   cursor: pointer;
+}
+
+.field textarea.code-textarea,
+textarea.code-textarea {
+  width: 100%;
+  min-height: 140px;
+  padding: var(--space-sm);
+  border: 1px solid var(--color-field-edge);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-strong);
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.compact-disclosure {
+  margin-top: 0;
+}
+
+.profile-fp-note {
+  overflow-wrap: anywhere;
+}
+
+.example-picker-block {
+  margin-top: var(--space-md);
+}
+
+.ttft-metric-bar {
+  margin-bottom: var(--space-xs);
+}
+
+.calibration-profile-block {
+  margin-bottom: var(--space-xs);
 }
 
 /* Toggle switch */
@@ -1589,8 +1631,20 @@ select {
     align-items: center;
   }
 
+  .brand-link {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .topbar-actions {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+
   .main-nav {
     grid-column: 1 / -1;
+    grid-row: 2;
     width: 100%;
     justify-content: space-between;
   }
@@ -1616,6 +1670,15 @@ select {
 
   .topbar-inner {
     padding: var(--space-xs);
+  }
+
+  .topbar-actions {
+    gap: var(--space-2xs);
+  }
+
+  .topbar-actions .btn {
+    padding: 0 var(--space-xs);
+    font-size: var(--text-xs);
   }
 
   .panel {

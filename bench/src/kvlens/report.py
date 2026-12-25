@@ -18,16 +18,20 @@ def build_report(
     metadata = {
         "kvlensVersion": __version__,
         "methodology": (
-            "Warmup excluded; TTFT measured to first content/reasoning chunk (SSE comment keep-alives ignored); "
-            "TPOT computed from decode span over completion_tokens-1; server usage.completion_tokens preferred "
-            "over chunk counting when present; client thread-pool queueing excluded from per-request TTFT."
+            "Warmup excluded; ttftFirstMs measures to first generated token (content or reasoning; "
+            "SSE comments/keep-alives ignored); ttftMs measures to first non-empty answer content token "
+            "(falls back to first generated token if no separate answer content); TPOT computed from decode "
+            "span over completion_tokens-1; server usage.completion_tokens preferred over chunk counting when "
+            "present; closed-loop levels bound in-flight requests to concurrency; open-loop levels dispatch "
+            "requests at Poisson intervals without waiting for completions and record offeredQps (target rate) "
+            "vs achieved rps, with concurrency reporting observed peak in-flight requests."
         ),
     }
     if metadata_extra:
         metadata.update(metadata_extra)
 
     return {
-        "schema": "kvlens.benchmark/v1",
+        "schema": "kvlens.benchmark/v2",
         "createdAt": datetime.now(timezone.utc).isoformat(),
         "endpoint": endpoint,
         "model": model,
@@ -39,37 +43,85 @@ def build_report(
 
 
 def render_markdown_report(report: Dict[str, Any]) -> str:
+    cfg = report["config"]
+    levels = report["levels"]
+    has_open_loop = cfg.get("mode") == "open-loop" or any(
+        lv.get("mode") == "open-loop" for lv in levels
+    )
+    has_ttft_first = any("ttftFirstMs" in lv for lv in levels)
+    report_mode = cfg.get("mode") or ("open-loop" if has_open_loop else "closed-loop")
+
     lines = [
         "# KVLens benchmark report",
         "",
         f"- Endpoint: `{report['endpoint']}`",
         f"- Model: `{report['model']}`",
         f"- Time (UTC): `{report['createdAt']}`",
+        f"- Mode: `{report_mode}`",
     ]
     if report.get("hardwareNote"):
         lines.append(f"- Hardware: {report['hardwareNote']}")
-    cfg = report["config"]
     lines += [
         f"- Workload: input≈{cfg['inputTokens']} tokens, output={cfg['outputTokens']} tokens, "
         f"shared prefix={cfg.get('sharedPrefixTokens', 0)} tokens, temperature={cfg['temperature']}",
-        "",
-        "| Concurrency | RPS | Output tok/s | TTFT p50 (ms) | TTFT p95 (ms) | TPOT p50 (ms) | TPOT p95 (ms) | Errors |",
-        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
-    for lv in report["levels"]:
+    if has_open_loop:
         lines.append(
-            f"| {lv['concurrency']} | {lv['rps']:.2f} | {lv['outputTokensPerSec']:.1f} | "
-            f"{lv['ttftMs']['p50']:.1f} | {lv['ttftMs']['p95']:.1f} | "
-            f"{lv['tpotMs']['p50']:.2f} | {lv['tpotMs']['p95']:.2f} | "
-            f"{lv['errors']}/{lv['requests']} |"
+            "- Note: for open-loop levels, concurrency is the observed peak in-flight requests; "
+            "offeredQps is the target Poisson arrival rate."
         )
+    lines.append("")
+
+    if has_open_loop:
+        headers = ["Mode", "Peak in-flight" if report_mode == "open-loop" else "Concurrency / Peak in-flight", "Offered QPS"]
+        aligns = ["---", "---:", "---:"]
+    else:
+        headers = ["Concurrency"]
+        aligns = ["---:"]
+    headers += ["RPS", "Output tok/s"]
+    aligns += ["---:", "---:"]
+    if has_ttft_first:
+        headers += ["TTFT first p50 (ms)", "TTFT answer p50 (ms)", "TTFT answer p95 (ms)"]
+    else:
+        headers += ["TTFT p50 (ms)", "TTFT p95 (ms)"]
+    aligns += ["---:"] * (3 if has_ttft_first else 2)
+    headers += ["TPOT p50 (ms)", "TPOT p95 (ms)", "Errors"]
+    aligns += ["---:", "---:", "---:"]
+
+    lines.append("| " + " | ".join(headers) + " |")
+    lines.append("| " + " | ".join(aligns) + " |")
+    for lv in levels:
+        row: List[str] = []
+        if has_open_loop:
+            mode = str(lv.get("mode", "closed-loop"))
+            row.append(mode)
+            row.append(str(lv["concurrency"]))
+            row.append(f"{lv['offeredQps']:.2f}" if lv.get("offeredQps") is not None else "-")
+        else:
+            row.append(str(lv["concurrency"]))
+        row += [f"{lv['rps']:.2f}", f"{lv['outputTokensPerSec']:.1f}"]
+        if has_ttft_first:
+            ttft_first = lv.get("ttftFirstMs") or lv["ttftMs"]
+            row += [
+                f"{ttft_first['p50']:.1f}",
+                f"{lv['ttftMs']['p50']:.1f}",
+                f"{lv['ttftMs']['p95']:.1f}",
+            ]
+        else:
+            row += [f"{lv['ttftMs']['p50']:.1f}", f"{lv['ttftMs']['p95']:.1f}"]
+        row += [
+            f"{lv['tpotMs']['p50']:.2f}",
+            f"{lv['tpotMs']['p95']:.2f}",
+            f"{lv['errors']}/{lv['requests']}",
+        ]
+        lines.append("| " + " | ".join(row) + " |")
     lines += [
         "",
         "## Methodology",
         "",
         report["metadata"]["methodology"],
         "",
-        "Import the `.json` file into KVLens (`实测校准` / `Calibrate`) to calibrate planner estimates.",
+        "Import the `.json` file into KVLens (`Calibrate`) to calibrate planner estimates.",
         "",
     ]
     return "\n".join(lines)
@@ -77,7 +129,7 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
 
 def _line_chart_svg(
     title: str,
-    x_values: List[int],
+    x_values: List[float],
     series: List[tuple[str, List[float], str]],
     unit: str,
 ) -> str:
@@ -110,7 +162,7 @@ def _line_chart_svg(
 
     for i, xv in enumerate(x_values):
         parts.append(
-            f'<text x="{x_pos(i):.1f}" y="{height - 14}" text-anchor="middle" font-size="10" fill="#6b6f78">{xv}</text>'
+            f'<text x="{x_pos(i):.1f}" y="{height - 14}" text-anchor="middle" font-size="10" fill="#6b6f78">{html.escape(f"{xv:g}")}</text>'
         )
 
     for label, vals, color in series:
@@ -131,10 +183,30 @@ def _line_chart_svg(
 
 
 def render_html_report(report: Dict[str, Any]) -> str:
+    esc = html.escape
+    cfg = report["config"]
     levels = report["levels"]
-    xs = [lv["concurrency"] for lv in levels]
+    has_open_loop = cfg.get("mode") == "open-loop" or any(
+        lv.get("mode") == "open-loop" for lv in levels
+    )
+    has_ttft_first = any("ttftFirstMs" in lv for lv in levels)
+    report_mode = cfg.get("mode") or ("open-loop" if has_open_loop else "closed-loop")
+    is_open_loop_chart = report_mode == "open-loop" or (
+        bool(levels) and all(lv.get("mode") == "open-loop" for lv in levels)
+    )
+
+    if is_open_loop_chart:
+        xs = [
+            float(lv["offeredQps"]) if lv.get("offeredQps") is not None else float(lv["concurrency"])
+            for lv in levels
+        ]
+        x_axis_name = "offered QPS"
+    else:
+        xs = [lv["concurrency"] for lv in levels]
+        x_axis_name = "concurrency"
+
     tpot_chart = _line_chart_svg(
-        "TPOT latency vs concurrency",
+        f"TPOT latency vs {x_axis_name}",
         xs,
         [
             ("p50", [lv["tpotMs"]["p50"] for lv in levels], "#cf3b22"),
@@ -143,7 +215,7 @@ def render_html_report(report: Dict[str, Any]) -> str:
         "ms",
     )
     ttft_chart = _line_chart_svg(
-        "TTFT latency vs concurrency",
+        f"{'TTFT answer latency' if has_ttft_first else 'TTFT latency'} vs {x_axis_name}",
         xs,
         [
             ("p50", [lv["ttftMs"]["p50"] for lv in levels], "#cf3b22"),
@@ -159,32 +231,66 @@ def render_html_report(report: Dict[str, Any]) -> str:
     err_pct = (100.0 * total_errs / total_reqs) if total_reqs else 0.0
     max_bar = max(peak_tps, 1.0)
 
-    bars_html = "".join(
-        f'<div class="bar-row"><span class="bar-label num">c={lv["concurrency"]}</span>'
-        f'<div class="bar-track"><div class="bar-fill" style="transform:scaleX({lv["outputTokensPerSec"] / max_bar:.4f})"></div></div>'
-        f'<span class="bar-val num">{lv["outputTokensPerSec"]:.0f} tok/s</span></div>'
-        for lv in levels
-    )
+    bar_rows = []
+    for lv in levels:
+        if lv.get("mode") == "open-loop" and lv.get("offeredQps") is not None:
+            bar_label = f"{lv['offeredQps']:g} qps"
+        else:
+            bar_label = f"c={lv['concurrency']}"
+        bar_rows.append(
+            f'<div class="bar-row"><span class="bar-label num">{esc(bar_label)}</span>'
+            f'<div class="bar-track"><div class="bar-fill" style="transform:scaleX({lv["outputTokensPerSec"] / max_bar:.4f})"></div></div>'
+            f'<span class="bar-val num">{lv["outputTokensPerSec"]:.0f} tok/s</span></div>'
+        )
+    bars_html = "".join(bar_rows)
+
+    headers: List[str] = []
+    if has_open_loop:
+        headers += ["Mode", "Peak in-flight" if report_mode == "open-loop" else "Concurrency / Peak", "Offered QPS"]
+    else:
+        headers.append("Concurrency")
+    headers += ["RPS", "Output tok/s", "Prompt tok"]
+    if has_ttft_first:
+        headers += ["TTFT first p50", "TTFT answer p50", "TTFT answer p95"]
+    else:
+        headers += ["TTFT p50", "TTFT p95"]
+    headers += ["TPOT p50", "TPOT p95", "ITL p95", "Errors"]
+    thead_html = "<thead><tr>" + "".join(f"<th>{esc(h)}</th>" for h in headers) + "</tr></thead>"
 
     rows = []
     for lv in levels:
         err_rate = (100.0 * lv["errors"] / lv["requests"]) if lv["requests"] else 0.0
         prompt_measured = lv.get("avgPromptTokensMeasured")
         prompt_str = f"{prompt_measured:.0f}" if prompt_measured else "n/a"
-        rows.append(
-            "<tr>"
-            f'<td class="num">{lv["concurrency"]}</td>'
-            f'<td class="num">{lv["rps"]:.2f}</td>'
-            f'<td class="num">{lv["outputTokensPerSec"]:.1f}</td>'
-            f'<td class="num">{prompt_str}</td>'
-            f'<td class="num">{lv["ttftMs"]["p50"]:.1f}</td>'
-            f'<td class="num">{lv["ttftMs"]["p95"]:.1f}</td>'
-            f'<td class="num">{lv["tpotMs"]["p50"]:.2f}</td>'
-            f'<td class="num">{lv["tpotMs"]["p95"]:.2f}</td>'
-            f'<td class="num">{lv["itlMs"]["p95"]:.2f}</td>'
-            f'<td class="num">{err_rate:.1f}% ({lv["errors"]})</td>'
-            "</tr>"
-        )
+        cells: List[str] = []
+        if has_open_loop:
+            mode = str(lv.get("mode", "closed-loop"))
+            cells.append(esc(mode))
+            cells.append(str(lv["concurrency"]))
+            cells.append(f"{lv['offeredQps']:.2f}" if lv.get("offeredQps") is not None else "-")
+        else:
+            cells.append(str(lv["concurrency"]))
+        cells += [
+            f"{lv['rps']:.2f}",
+            f"{lv['outputTokensPerSec']:.1f}",
+            prompt_str,
+        ]
+        if has_ttft_first:
+            ttft_first = lv.get("ttftFirstMs") or lv["ttftMs"]
+            cells += [
+                f"{ttft_first['p50']:.1f}",
+                f"{lv['ttftMs']['p50']:.1f}",
+                f"{lv['ttftMs']['p95']:.1f}",
+            ]
+        else:
+            cells += [f"{lv['ttftMs']['p50']:.1f}", f"{lv['ttftMs']['p95']:.1f}"]
+        cells += [
+            f"{lv['tpotMs']['p50']:.2f}",
+            f"{lv['tpotMs']['p95']:.2f}",
+            f"{lv['itlMs']['p95']:.2f}",
+            f"{err_rate:.1f}% ({lv['errors']})",
+        ]
+        rows.append("<tr>" + "".join(f'<td class="num">{esc(c)}</td>' for c in cells) + "</tr>")
 
     error_blocks = []
     for lv in levels:
@@ -193,15 +299,23 @@ def render_html_report(report: Dict[str, Any]) -> str:
                 f"<li><span class='num'>{e['count']}×</span> <code>{html.escape(e['message'])}</code></li>"
                 for e in lv["topErrors"]
             )
-            error_blocks.append(f"<p>Concurrency {lv['concurrency']}</p><ul>{items}</ul>")
+            if lv.get("mode") == "open-loop":
+                err_label = f"Open-loop offered QPS {lv.get('offeredQps')} (peak in-flight {lv['concurrency']})"
+            else:
+                err_label = f"Concurrency {lv['concurrency']}"
+            error_blocks.append(f"<p>{esc(err_label)}</p><ul>{items}</ul>")
 
-    cfg = report["config"]
-    esc = html.escape
     hardware_html = (
         f'<p class="meta">Hardware note: {esc(report["hardwareNote"])}</p>'
         if report.get("hardwareNote")
         else ""
     )
+    mode_html = f'<p class="meta">Mode: {esc(str(report_mode))}</p>'
+    if has_open_loop:
+        mode_html += (
+            '<p class="meta">Open-loop levels dispatch requests at Poisson intervals; '
+            "concurrency column shows observed peak in-flight requests.</p>"
+        )
     errors_section = (
         f"<section class='panel'><h2>Error details</h2>{''.join(error_blocks)}</section>"
         if error_blocks
@@ -254,6 +368,7 @@ ul {{ padding-left: 20px; }}
   <p class="meta">Endpoint: {esc(report['endpoint'])}</p>
   <p class="meta">Created: {esc(report['createdAt'])}</p>
   {hardware_html}
+  {mode_html}
   <p class="meta">Workload: input≈{cfg['inputTokens']} tokens, output={cfg['outputTokens']} tokens, shared prefix={cfg.get('sharedPrefixTokens', 0)} tokens, temperature={cfg['temperature']}</p>
 
   <div class="stats">
@@ -264,7 +379,7 @@ ul {{ padding-left: 20px; }}
   </div>
 
   <section class="panel">
-    <h2>Output throughput by concurrency</h2>
+    <h2>{esc(f"Output throughput by {x_axis_name}")}</h2>
     {bars_html}
   </section>
 
@@ -277,7 +392,7 @@ ul {{ padding-left: 20px; }}
     <h2>Per-level results</h2>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Concurrency</th><th>RPS</th><th>Output tok/s</th><th>Prompt tok</th><th>TTFT p50</th><th>TTFT p95</th><th>TPOT p50</th><th>TPOT p95</th><th>ITL p95</th><th>Errors</th></tr></thead>
+        {thead_html}
         <tbody>{''.join(rows)}</tbody>
       </table>
     </div>
