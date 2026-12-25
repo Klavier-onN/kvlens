@@ -617,6 +617,14 @@ async function main() {
     // Open shared URL in an isolated browser context (no localStorage / custom state).
     const isolatedCtx = await browser.createBrowserContext();
     const sharePage = await isolatedCtx.newPage();
+    // Fresh context has no localStorage lang preference; pin zh so label assertions are locale-independent.
+    await sharePage.evaluateOnNewDocument(() => {
+      try {
+        localStorage.setItem('kvlens.lang', 'zh');
+      } catch {
+        // Ignore restricted storage contexts.
+      }
+    });
     await sharePage.goto(sharedUrl, { waitUntil: 'domcontentloaded' });
     await sharePage.waitForSelector('.view-container:not([hidden]) .hero-figure');
     const restored = await sharePage.evaluate(() => {
